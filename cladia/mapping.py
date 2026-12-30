@@ -657,19 +657,22 @@ def lift_features(features, per_position, where, length):
     lifted = []
     for f in features:
         parts = f.get("locations") or [{"start": f["start"], "end": f["end"]}]
-        moved = []
+        moved = []  # (parts keep their own strand, when they have one)
         for part in parts:
             if not (0 <= part["start"] < length and 0 <= part["end"] < length) or part["start"] > part["end"]:
                 moved = None  # across the origin: left out
                 break
             s, e = start_of(part["start"]), end_of(part["end"])
             if e >= s:
-                moved.append({"start": s, "end": e})
+                moved.append({**part, "start": s, "end": e})
         if not moved:
             continue
         out = {k: v for k, v in f.items() if k not in ("id", "locations")}
         out.update(start=moved[0]["start"], end=moved[-1]["end"])
         if len(moved) > 1:
             out["locations"] = moved
+        else:
+            out["strand"] = moved[0].get("strand", out.get("strand"))
+            out.pop("operator", None)
         lifted.append(out)
     return lifted

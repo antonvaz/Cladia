@@ -123,6 +123,7 @@ items keep their current names; use Rename to change an older suffixed name.
   each track on or off and removes one. A sequence may have several; they are kept
   with it (Duplicate, Trash and project ZIPs carry them), not as items of their own.
   Only sequences of their own take tracks (not a list's sequences).
+  A list can't keep data tracks: put such sequences in a folder instead.
 - **Variants (VCF)**: a VCF becomes a *Variants* item (a section of the list), linked
   to the library sequence it was called against: the one named like the VCF's
   `CHROM` whose bases agree with the file's REF alleles (the first 500 sites are
@@ -308,7 +309,9 @@ items keep their current names; use Rename to change an older suffixed name.
   unlock it, nor rename, sort, annotate or delete it; when it's saved,
   the other windows show the change at once. Closing the main window closes the
   others; if any window has unsaved changes, Cladia asks first (and so does
-  closing that window).
+  closing that window). If an item changed in another window or by a job after you
+  opened it, saving asks before replacing that version, which stays among the
+  saved versions.
 - **Rename** (or F2, or double-click an item) gives an item a new name;
   Enter keeps it, Esc cancels. A sequence's record is renamed too (its LOCUS name;
   spaces become `_`), so the new name is what Export writes. Lists, alignments and
@@ -639,7 +642,7 @@ sequence rows, mappings, graph tracks and proteins do not offer these tracks.
   changes; leaving the sequence asks first). Features follow the edits: bases
   inserted inside a feature lengthen it, before it move it; deleting part of a
   feature shortens it, all of it removes it. Double-click a feature to change its
-  name, type, location (GenBank style: `100..200`, `complement(...)`, `join(...)`)
+  name, type, location (GenBank style: `100..200`, `complement(...)`, `join(...)`, `order(...)`, `30^31`)
   and qualifiers, or delete it; **+ Feature** (under the side panel's Annotations
   table) makes one from the selection.
   Right-click: *Delete the features in the selection* (those wholly inside it) or
@@ -1128,10 +1131,15 @@ Sequence, alignment, tree and figure saves also protect the previous file and
 history index on write failure. These rollback copies are temporary and require
 working disk space; they do not provide an independent backup.
 
+The library's list (which file is which item, and the folders) has a copy of its own,
+renewed as you work, at most about ten minutes older than the last change before it. If the list is
+damaged, by a power cut for instance, Cladia starts from the copy, keeps the damaged one,
+and says so. *Check library* then names the files added since the copy.
+
 New job results show the producing job, completion time and identifiable library inputs in the Metadata tab. Open its log there while the log is retained. Older results do not have this information; it does not yet record every parameter or tool version.
 
 **Check library** in Settings → Storage reports missing or unreadable registered files and unreferenced files without changing them. An unreferenced file is not necessarily safe to delete.
 
-Cladia records saved file versions for sequence, alignment and tree edits made after this feature was added. Open **Metadata → View saved versions** to inspect or restore them. For a sequence in a list, versions cover the entire list file; in a big list (over 20 MB) they cover just that sequence, so saving stays quick. Tree and comparison figure settings have a separate **View figure versions** button in Metadata; their changes are saved automatically, and versions exist from the first save after this feature was added. In a read-only sequence or alignment viewer, Ctrl+Z and Ctrl+Y move between saved versions; unsaved edits must be saved or undone first. Saved versions follow whole items into and out of Trash. They are stored alongside the library and are not an independent backup. Each item keeps its last 20 versions (and at most 300 MB of them); *Settings > Storage* shows how much they take and can delete them all (the items stay as they are). Other actions and item types do not yet have persistent version history.
+Cladia records saved file versions for sequence, alignment and tree edits made after this feature was added. Open **Metadata → View saved versions** to inspect or restore them. For a sequence in a list, versions cover the entire list file, including changes to the list itself (sorting, adding or taking out sequences, removing annotations, circularizing); in a big list (over 20 MB) they cover just that sequence, so saving stays quick. Tree and comparison figure settings have a separate **View figure versions** button in Metadata; their changes are saved automatically, and versions exist from the first save after this feature was added. In a read-only sequence or alignment viewer, Ctrl+Z and Ctrl+Y move between saved versions; unsaved edits must be saved or undone first. Saved versions follow whole items into and out of Trash. They are stored alongside the library and are not an independent backup. Each item keeps its last 20 versions (and at most 300 MB of them); *Settings > Storage* shows how much they take and can delete them all (the items stay as they are). Other actions and item types do not yet have persistent version history.
 
 With focus in the library list, Ctrl+Z and Ctrl+Y undo and redo rename, move, delete, group and split actions in this window's current session. They refuse to overwrite newer changes. Undoing deletion of a list member restores its original list and order. Group and split keep the source items in Trash for undo; emptying or changing those Trash items makes the corresponding undo unavailable. Other unsupported structural actions clear this session's action stack.

@@ -1,4 +1,6 @@
 """Sequence, alignment and trace routes."""
+import hashlib
+import json
 from .request_context import IdsRequest, MetadataRequest, _free, _item, _item_in, _record_created, plain_json
 from pathlib import Path
 from Bio.Data import CodonTable
@@ -96,9 +98,17 @@ def import_annotations(req: AnnotationsRequest):
     return {"results": results, "errors": errors}
 
 
+def _opened(record):
+    """A record for the editor, with a fingerprint of what it edits: a save says which
+    state it started from, so it can't replace another window's work unasked."""
+    data = record_to_editor(record)
+    edited = json.dumps([data["name"], data["sequence"], data["circular"], data["features"]])
+    return {**data, "revision": hashlib.sha1(edited.encode("utf-8")).hexdigest()}
+
+
 @router.get("/api/sequences/{item_id}")
 def get_sequence(item_id: str):
-    return plain_json(record_to_editor(library.records(_item(item_id))[0]))
+    return plain_json(_opened(library.records(_item(item_id))[0]))
 
 
 @router.post("/api/sequences")
@@ -106,7 +116,7 @@ def get_sequences(req: IdsRequest):
     """Several sequences at once (the viewer's rows): the library is listed once,
     not once a row (that took ~4 ms a row in a library of 2,300 items)."""
     by_id = library.item_map()
-    return plain_json([record_to_editor(library.records(_item_in(by_id, i))[0]) for i in req.ids])
+    return plain_json([_opened(library.records(_item_in(by_id, i))[0]) for i in req.ids])
 
 
 class ChecksRequest(BaseModel):
@@ -138,7 +148,14 @@ def item_info(item_id: str):
 @router.get("/api/alignment/{item_id}")
 def get_alignment(item_id: str):
     """All sequences of an alignment file, with their gaps."""
-    return library.alignment_rows(_item(item_id))  # name, sequence, description, organism
+    item = _item(item_id)
+    revision = _file_revision(item)  # (before reading the rows: an older one only means a question on saving)
+    return plain_json(library.alignment_rows(item),  # name, sequence, description, organism
+                      {"X-Cladia-Revision": revision})
+
+
+def _file_revision(item):
+    return hashlib.sha1(Path(item["path"]).read_bytes()).hexdigest()
 
 
 @router.get("/api/alignment/{item_id}/features")
@@ -217,28 +234,39 @@ def extract_region(req: ExtractRequest):
 
 @router.put("/api/sequences/{item_id}")
 def save_sequence(item_id: str, data: dict):
-    """Saves into Cladia's copy (always GenBank); other records of a list are kept."""
-    item = _item(item_id)
-    _free(item_id)
-    if item["kind"] != "sequence":
-        raise HTTPException(400, f"{item['label']} can't be edited here")
-    original = library.records(item)[0]
-    record = editor_to_record(data, original=original)
-    if isinstance(data.get("metadata"), dict):
-        allowed = set(MetadataRequest.model_fields)
-        library.apply_record_metadata(record, {k: v for k, v in data["metadata"].items() if k in allowed and isinstance(v, str)})
-    try:
-        library.save_record(item, record)
-    except OSError as e:
-        raise HTTPException(507, f"Couldn't save sequence: {e}")
-    # Enough for the page to update its cached item instead of reloading the whole
-    # library after every save (mtime: the viewer's "file changed" check).
-    return {"id": item_id, "mtime": Path(item["path"]).stat().st_mtime,
-            "features": sum(1 for f in record.features if f.type != "source"), "length": len(record)}
+    """Saves into Cladia's copy (always GenBank); other records of a list are kept.
+    data["revision"]: the state it was opened in; changed since: 412, unless data["force"]."""
+    with library._writing:
+        item = _item(item_id)
+        _free(item_id)
+        if item["kind"] != "sequence":
+            raise HTTPException(400, f"{item['label']} can't be edited here")
+        original = library.records(item)[0]
+        if data.get("revision") and data["revision"] != _opened(original)["revision"]:
+            if data.get("name") != original.name:  # a list's sequences are numbered: another one may have this place now
+                raise HTTPException(409, "it was renamed, or its list changed, after you opened it. To keep your edits, "
+                                         "copy the sequence (Ctrl+A, Ctrl+C) and paste it into the library")
+            if not data.get("force"):
+                raise HTTPException(412, f"{item['label']} was changed after you opened it")
+        record = editor_to_record(data, original=original)
+        if isinstance(data.get("metadata"), dict):
+            allowed = set(MetadataRequest.model_fields)
+            library.apply_record_metadata(record, {k: v for k, v in data["metadata"].items() if k in allowed and isinstance(v, str)})
+        try:
+            library.save_record(item, record)
+        except OSError as e:
+            raise HTTPException(507, f"Couldn't save sequence: {e}")
+        # Enough for the page to update its cached item instead of reloading the whole
+        # library after every save (mtime: the viewer's "file changed" check).
+        return plain_json({"id": item_id, "mtime": Path(item["path"]).stat().st_mtime,
+                           "features": sum(1 for f in record.features if f.type != "source"), "length": len(record),
+                           "data": _opened(library.records(item)[0])})  # as the file has it now
 
 
 class AlignmentRows(BaseModel):
     rows: list[dict]  # { name, sequence } in the file's order
+    revision: str | None = None  # saving: the file as it was opened
+    force: bool = False          # over a change made since
 
 
 class AlignmentCopyRows(AlignmentRows):
@@ -262,14 +290,17 @@ def copy_alignment_rows(item_id: str, req: AlignmentCopyRows):
 @router.put("/api/alignment/{item_id}")
 def save_alignment(item_id: str, req: AlignmentRows):
     """Saves edited gaps into Cladia's copy of an alignment."""
-    item = _item(item_id)
-    _free(item_id)
-    if item["kind"] != "alignment":
-        raise HTTPException(400, f"{item['label']} is not an alignment")
-    try:
-        library.save_alignment(item, req.rows)
-    except ValueError as e:
-        raise HTTPException(400, str(e))
-    except OSError as e:
-        raise HTTPException(507, f"Couldn't save alignment: {e}")
-    return {"id": item_id, "mtime": Path(item["path"]).stat().st_mtime}
+    with library._writing:
+        item = _item(item_id)
+        _free(item_id)
+        if item["kind"] != "alignment":
+            raise HTTPException(400, f"{item['label']} is not an alignment")
+        if req.revision and not req.force and req.revision != _file_revision(item):
+            raise HTTPException(412, f"{item['label']} was changed after you opened it")
+        try:
+            library.save_alignment(item, req.rows)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except OSError as e:
+            raise HTTPException(507, f"Couldn't save alignment: {e}")
+        return {"id": item_id, "mtime": Path(item["path"]).stat().st_mtime, "revision": _file_revision(item)}

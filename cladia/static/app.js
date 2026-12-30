@@ -38,8 +38,8 @@ async function apiRequest(method, url, body) {
     headers: { "X-Cladia-Window": windowId, ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.detail || res.statusText);
+  const data = await res.json().catch(() => ({}));  // (a server error may come without JSON)
+  if (!res.ok) throw Object.assign(new Error(data.detail || res.statusText || `error ${res.status}`), { status: res.status });
   // other windows reload their library list; locks and settings (folder navigation, tree view) don't change it
   if (method !== "GET" && !url.startsWith("/api/locks") && !url.startsWith("/api/settings")) windows?.postMessage("changed");
   return { data, headers: res.headers };
@@ -1139,7 +1139,7 @@ async function removeAnnotations(ids = selected.filter((id) => ["sequence", "lis
   if (seqShown?.items.some((it) => ids.includes(it.id) || ids.includes(it.parent)) && hasUnsavedChanges()) {
     return toast("Save (or undo) your changes first (Ctrl+S)", true);
   }
-  if (!confirm(`Remove all annotations (features) from ${what}?\n\nThis is saved at once and can't be undone.`)) return;
+  if (!confirm(`Remove all annotations (features) from ${what}?\n\nThis is saved at once; the earlier version stays under Metadata > Saved versions.`)) return;
   try {
     const { removed } = await api("POST", "/api/library/remove-annotations", { ids });
     seqKey = null;
@@ -1223,7 +1223,10 @@ async function finishRename(it, name) {
   if (renaming !== it.id) return;  // already done (Enter, then the input's blur)
   renaming = null;
   const old = it.parent ? it.name : it.label;
-  if (name.trim() && name.trim() !== old) {
+  const open = seqShown?.items.some((x) => x.id === it.id || x.id === it.parent || x.parent === it.id);
+  if (name.trim() && name.trim() !== old && open && hasUnsavedChanges()) {
+    toast("Save (or undo) your changes first (Ctrl+S)", true);
+  } else if (name.trim() && name.trim() !== old) {
     try {
       await api("POST", "/api/library/rename", { id: it.id, name: name.trim() });
       await loadList();
@@ -1582,7 +1585,7 @@ function sliceRegion(data, start, end) {
     if (parts.some((p) => p.start > p.end)) continue;  // across the origin
     if (Math.min(...parts.map((p) => p.start)) < start || Math.max(...parts.map((p) => p.end)) > end) continue;
     const { id, ...rest } = f;  // a new feature for the new file
-    features.push(SeqEdit.withParts(rest, parts.map((p) => ({ start: p.start - start, end: p.end - start }))));
+    features.push(SeqEdit.withParts(rest, parts.map((p) => ({ ...p, start: p.start - start, end: p.end - start }))));
   }
   return { sequence: data.sequence.slice(start, end + 1), features };
 }
@@ -2086,6 +2089,15 @@ function showSelection(selection = selected) {
     if (!confirm(`Discard unsaved changes to ${what}?`)) return false;
     seqShown.doc = seqShown.docs = seqShown.alignDoc = null;
     seqKey = null;
+  }
+
+  if (hasUnsavedChanges() && staying) {
+    // still on it: not loaded again over the edits, though its file may have changed (saving asks then)
+    showView("seqview");
+    shownIds = picked.map((it) => it.id);
+    syncSidePanel(picked);
+    scheduleToolStates();
+    return true;
   }
 
   if (metadataItem && (picked.length !== 1 || picked[0].id !== metadataItem.id)) clearMetadata();

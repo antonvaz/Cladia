@@ -1,4 +1,5 @@
 """Tree, comparison, figure and analysis result routes."""
+from .item_inputs import write_out
 from .request_context import _free, _item, plain_json
 import base64
 import re
@@ -217,7 +218,7 @@ def export_figure(req: FigureExport):
     except ValueError as e:
         raise HTTPException(400, str(e))
     if req.path:
-        Path(req.path).write_bytes(data)
+        write_out(req.path, data)
         return {"path": req.path}
     return {"data": base64.b64encode(data).decode("ascii")}
 

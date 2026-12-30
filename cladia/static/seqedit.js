@@ -5,7 +5,9 @@
 // Features are in the editor's JSON form (as /api/sequences sends them):
 // { id, name, type, strand, start, end, locations?: [{ start, end }], notes }
 // with 0-based, inclusive positions. A feature's parts are its `locations`, or
-// start..end when it has none.
+// start..end when it has none. Rarer: `operator` "order" (instead of join), `between`
+// (a site between two bases, 300^301) and, when a feature has parts on both strands
+// (trans-splicing), a `strand` on each part, which are then in reading order.
 //
 //   const doc = new SeqDocument(data);   // data from /api/sequences
 //   doc.insert(pos, "ACGT");             // before base `pos` (0..length)
@@ -22,15 +24,24 @@
     return bases && (protein ? VALID_AMINO : VALID).test(bases) ? bases : null;
   }
 
-  const partsOf = (f) => (f.locations && f.locations.length ? f.locations : [{ start: f.start, end: f.end }]);
+  const partsOf = (f) => (f.locations && f.locations.length ? f.locations
+    : [{ start: f.start, end: f.end, ...(f.between ? { between: true } : {}) }]);
+  const mixedStrands = (parts) => parts.length > 1 && parts.some((p) => p.strand);
 
   // A feature with new parts (start/end follow the first and last part, as the
   // editor's JSON has them; one part = no locations); null when no part is left
   function withParts(f, parts) {
     if (!parts.length) return null;
     const out = { ...f, start: parts[0].start, end: parts[parts.length - 1].end };
-    if (parts.length > 1) out.locations = parts;
-    else delete out.locations;
+    delete out.between;
+    if (parts.length > 1) {
+      out.locations = parts;
+    } else {
+      delete out.locations;
+      delete out.operator;
+      if (parts[0].strand) out.strand = parts[0].strand;  // what is left of parts on both strands
+      if (parts[0].between) out.between = true;
+    }
     return out;
   }
 
@@ -41,8 +52,8 @@
       sequence: state.sequence.slice(0, pos) + bases + state.sequence.slice(pos),
       // inside a part it grows; a part after `pos` moves along
       features: state.features.map((f) => withParts(f, partsOf(f).map((p) => {
-        if (p.start >= pos) return { start: p.start + k, end: p.end + k };
-        if (p.end >= pos) return { start: p.start, end: p.end + k };
+        if (p.start >= pos) return { ...p, start: p.start + k, end: p.end + k };
+        if (p.end >= pos) return { ...p, end: p.end + k };
         return { ...p };
       }))),
     };
@@ -55,10 +66,10 @@
       // a part that overlaps gets shorter; one inside the deleted bases goes
       features: state.features.map((f) => withParts(f, partsOf(f).flatMap((p) => {
         if (p.end < start) return [{ ...p }];
-        if (p.start > end) return [{ start: p.start - d, end: p.end - d }];
+        if (p.start > end) return [{ ...p, start: p.start - d, end: p.end - d }];
         const s = p.start < start ? p.start : start;
         const e = p.end > end ? p.end - d : start - 1;
-        return e >= s ? [{ start: s, end: e }] : [];
+        return e >= s ? [{ ...p, start: s, end: e }] : [];
       }))).filter(Boolean),
     };
   }
@@ -71,23 +82,28 @@
     if (!p) return state;
     const shift = (x) => (x - p + L) % L;
     const features = state.features.map((f) => {
-      const pieces = [];  // [start, end, old start, old end]
+      const pieces = [];  // each with its old place: { ...part, start, end, from, to }
       for (const part of partsOf(f)) {
-        const s = shift(part.start), e = shift(part.end);
-        if (s <= e) pieces.push([s, e, part.start, part.end]);
-        else pieces.push([s, L - 1, part.start, part.end], [0, e, part.start, part.end]);
+        const s = shift(part.start), e = shift(part.end), old = { from: part.start, to: part.end };
+        if (s <= e) { pieces.push({ ...part, start: s, end: e, ...old }); continue; }
+        const { between, ...rest } = part;
+        const halves = [{ ...rest, start: s, end: L - 1, ...old }, { ...rest, start: 0, end: e, ...old }];
+        pieces.push(...(part.strand === -1 ? halves.reverse() : halves));  // (its own strand: in reading order)
       }
       const parts = [];
-      for (const [s, e, os, oe] of pieces) {
+      for (const piece of pieces) {
         const prev = parts[parts.length - 1];
-        if (prev && prev.oldEnd === L - 1 && os === 0 && prev.end + 1 === s) {  // halves of the old origin
-          prev.end = e;
-          prev.oldEnd = oe;
+        if (prev && prev.strand === piece.strand && prev.to === L - 1 && piece.from === 0 && prev.end + 1 === piece.start) {
+          prev.end = piece.end;  // halves of the old origin
+          prev.to = piece.to;
+        } else if (prev && piece.strand === -1 && prev.strand === -1 && prev.from === 0 && piece.to === L - 1 && piece.end + 1 === prev.start) {
+          prev.start = piece.start;
+          prev.from = piece.from;
         } else {
-          parts.push({ start: s, end: e, oldEnd: oe });
+          parts.push(piece);
         }
       }
-      return withParts(f, parts.map(({ start, end }) => ({ start, end })));
+      return withParts(f, parts.map(({ from, to, ...part }) => part));
     });
     return { ...state, sequence: state.sequence.slice(p) + state.sequence.slice(0, p), features };
   }
@@ -108,9 +124,11 @@
     const features = state.features.map((f) => {
       const parts = partsOf(f);
       if (!parts.every((p) => p.start >= a && p.end <= b)) return f;
-      const turned = parts.map((p) => ({ start: mirror(p.end), end: mirror(p.start) })).reverse();
+      const mixed = mixedStrands(parts);  // (in reading order, which stays: each part changes strand)
+      const turned = parts.map((p) => ({ ...p, start: mirror(p.end), end: mirror(p.start), ...(mixed ? { strand: -(p.strand || 1) } : {}) }));
+      if (!mixed) turned.reverse();
       const swapped = f.partial ? { partial: { left: !!f.partial.right, right: !!f.partial.left } } : {};  // (< and > change sides)
-      return withParts({ ...f, ...swapped, strand: -(f.strand || 1) }, turned);
+      return withParts({ ...f, ...swapped, strand: mixed ? 1 : -(f.strand || 1) }, turned);
     });
     return { ...state, sequence: s.slice(0, a) + reverseComplement(s.slice(a, b + 1)) + s.slice(b + 1), features };
   }
@@ -169,7 +187,14 @@
       return true;
     }
 
-    markSaved() { this.savedVersion = this.version; }
+    // Saved as it was in `sent` (a snapshot); fresh: the file's data now. What was
+    // typed while it was being saved stays, not saved yet.
+    markSaved(sent = this, fresh = null) {
+      this.savedVersion = sent.version;
+      if (!fresh) return;
+      this.data = fresh;
+      if (this.version === sent.version) this.features = fresh.features;
+    }
 
     // ── Bases ─────────────────────────────────────────────────────────────
     insert(pos, bases) {
@@ -249,24 +274,38 @@
     const all = partsOf(f);
     const first = all.reduce((k, p, i) => (p.start < all[k].start ? i : k), 0);
     const last = all.reduce((k, p, i) => (p.end > all[k].end ? i : k), 0);
+    const mixed = mixedStrands(all);
     const parts = all.map((p, i) => {
+      if (p.between && p.end === p.start + 1) return `${p.start + 1}^${p.end + 1}`;
       const a = `${f.partial?.left && i === first ? "<" : ""}${p.start + 1}`, b = `${f.partial?.right && i === last ? ">" : ""}${p.end + 1}`;
-      return p.start === p.end && a === `${p.start + 1}` && b === `${p.end + 1}` ? a : `${a}..${b}`;
+      const text = p.start === p.end && a === `${p.start + 1}` && b === `${p.end + 1}` ? a : `${a}..${b}`;
+      return mixed && p.strand === -1 ? `complement(${text})` : text;
     });
-    const core = parts.length > 1 ? `join(${parts.join(",")})` : parts[0];
-    return f.strand === -1 ? `complement(${core})` : core;
+    const core = parts.length > 1 ? `${f.operator || "join"}(${parts.join(",")})` : parts[0];
+    return f.strand === -1 && !mixed ? `complement(${core})` : core;
   }
 
-  // ... and back: { strand, parts, partial } or null if it can't be read
+  // ... and back: { strand, parts, partial, operator } or null if it can't be read (withPlace puts it on a feature)
   function parseLocation(text, length) {
     let t = text.replace(/\s/g, "");
     let strand = 1;
     const comp = /^complement\((.*)\)$/i.exec(t);
     if (comp) { strand = -1; t = comp[1]; }
-    const join = /^(?:join|order)\((.*)\)$/i.exec(t);
-    if (join) t = join[1];
-    const parts = [], before = [], after = [];
-    for (const piece of t.split(",")) {
+    const join = /^(join|order)\((.*)\)$/i.exec(t);
+    if (join) t = join[2];
+    const operator = join && join[1].toLowerCase() === "order" ? "order" : undefined;
+    let parts = [];
+    const strands = [], before = [], after = [];
+    for (let piece of t.split(",")) {
+      const turned = /^complement\((.*)\)$/i.exec(piece);  // a part's own strand
+      if (turned) piece = turned[1];
+      strands.push(turned ? -1 : 1);
+      const site = /^(\d+)\^(\d+)$/.exec(piece);
+      if (site && Number(site[2]) === Number(site[1]) + 1 && Number(site[1]) > 0 && Number(site[2]) <= length) {
+        parts.push({ start: Number(site[1]) - 1, end: Number(site[1]), between: true });
+        before.push(false); after.push(false);
+        continue;
+      }
       const m = /^(<)?(\d+)(?:\.\.(>)?(\d+))?$/.exec(piece);
       if (!m) return null;
       const start = Number(m[2]) - 1, end = Number(m[4] || m[2]) - 1;
@@ -279,8 +318,20 @@
     const first = parts.reduce((k, p, i) => (p.start < parts[k].start ? i : k), 0);
     const last = parts.reduce((k, p, i) => (p.end > parts[k].end ? i : k), 0);
     const partial = { left: before[first], right: after[last] };
-    return { strand, parts, partial: partial.left || partial.right ? partial : undefined };
+    if (strands.includes(1) && strands.includes(-1)) {  // both strands: each part its own, in reading order
+      parts = parts.map((p, i) => ({ ...p, strand: strands[i] * strand }));
+      if (strand === -1) parts.reverse();
+      strand = 1;
+    } else if (strands[0] === -1) {  // join(complement(b),complement(a)) is complement(join(a,b))
+      if (strand === -1) return null;
+      parts.reverse();
+      strand = -1;
+    }
+    return { strand, parts, operator, partial: partial.left || partial.right ? partial : undefined };
   }
+
+  // A feature moved to a parsed location
+  const withPlace = (f, where) => withParts({ ...f, strand: where.strand, partial: where.partial, operator: where.operator }, where.parts);
 
   // ── Alignments: gap editing ────────────────────────────────────────────
   // Rows are { name, sequence } with gaps ("-"). Only gaps move, so each row's
@@ -307,7 +358,7 @@
     get length() { return Math.max(0, ...this.seqs.map((s) => s.length)); }
     get dirty() { return this.version !== this.savedVersion; }
     rows() { return this.names.map((name, i) => ({ name, sequence: this.seqs[i] })); }
-    markSaved() { this.savedVersion = this.version; }
+    markSaved(version = this.version) { this.savedVersion = version; }
 
     // One undo step (rows are strings: a snapshot is a copy of the array)
     change(apply) {
@@ -442,6 +493,6 @@
 
   window.SeqDocument = SeqDocument;
   window.AlignmentDocument = AlignmentDocument;
-  window.SeqEdit = { cleanBases, partsOf, withParts, locationText, parseLocation, gcWindows, gcSkew, autoWindow,
+  window.SeqEdit = { cleanBases, partsOf, withParts, withPlace, locationText, parseLocation, gcWindows, gcSkew, autoWindow,
                      rotate: (data, p) => rotateBases({ sequence: data.sequence, features: data.features || [] }, p) };
 })();

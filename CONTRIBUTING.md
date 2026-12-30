@@ -65,6 +65,7 @@ run native tools. Relevant checks include:
 | Area | Script |
 | --- | --- |
 | Folder navigation, keyboard/drag behavior, mutation guards and persistence | `scripts/test_folders_ui.cjs` |
+| Editing and saving, files changed meanwhile | `scripts/test_saving_ui.cjs` |
 | Tree selection, search markers, zoom and saved choices | `scripts/test_tree_ui.cjs` |
 | Shared viewer zoom controls | `scripts/test_viewer_zoom_ui.cjs` |
 | Genome figures | `scripts/test_genome_figure_ui.cjs` |

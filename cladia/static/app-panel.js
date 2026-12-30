@@ -722,11 +722,13 @@ function atChangeFeature(f, src, field, value) {
   switch (field) {
     case "name": return { ...f, name: value };
     case "type": return { ...f, type: value };
-    case "strand": return { ...f, strand: Number(value) === -1 ? -1 : 1 };
+    case "strand":
+      if (f.locations?.some((p) => p.strand)) throw new Error("This feature has parts on both strands: change its Location instead");
+      return { ...f, strand: Number(value) === -1 ? -1 : 1 };
     case "location": {
       const where = SeqEdit.parseLocation(value, src.length);
       if (!where) throw new Error(`Not a location in 1..${src.length}: write e.g. 100..200, complement(100..200) or join(1..50,80..120)`);
-      return SeqEdit.withParts({ ...f, strand: where.strand, partial: where.partial }, where.parts);
+      return SeqEdit.withPlace(f, where);
     }
     case "start": case "end": {
       const parts = f.locations?.length ? f.locations : [{ start: f.start, end: f.end }];

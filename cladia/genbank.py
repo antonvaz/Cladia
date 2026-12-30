@@ -10,6 +10,7 @@ file when saving, so a round trip only changes what was edited.
 """
 
 import codecs
+import os
 import re
 import time
 from io import StringIO
@@ -171,8 +172,10 @@ def record_to_editor(record):
         if f.type == "source":
             continue  # restored from the original file on save
         notes = {k: [str(v) for v in vals] for k, vals in f.qualifiers.items()}
-        # Minus-strand compound locations are stored in biological order
-        parts = sorted(f.location.parts, key=lambda p: p.start)
+        # Biopython keeps a complement(join(...))'s parts in reading order: here as the
+        # file writes them. Parts on both strands (trans-splicing) keep their own strand.
+        mixed = f.location.strand is None and len(f.location.parts) > 1
+        parts = list(f.location.parts)[::-1 if f.location.strand == -1 else 1]
         feat = {
             "id": f"f{i}",
             "name": feature_name(notes, f.type),
@@ -180,17 +183,17 @@ def record_to_editor(record):
             "strand": -1 if f.location.strand == -1 else 1,
             "notes": notes,
         }
-        if len(parts) > 1:
-            locs = [{"start": int(p.start), "end": int(p.end) - 1} for p in parts]
-            if circular and _wraps_origin(parts, len(record)):
-                # join(x..end, 1..y): the editor expects the part after the origin last
-                locs = locs[1:] + locs[:1]
+        locs = [_editor_part(p, mixed) for p in parts]
+        feat["start"], feat["end"] = locs[0]["start"], locs[-1]["end"]
+        if len(locs) > 1:
             feat["locations"] = locs
-            feat["start"], feat["end"] = locs[0]["start"], locs[-1]["end"]
-        else:
-            feat["start"], feat["end"] = int(f.location.start), int(f.location.end) - 1
+            if f.location.operator != "join":
+                feat["operator"] = f.location.operator
+        elif locs[0].get("between"):
+            feat["between"] = True
         # a partial end, <1..>500: left = the lowest coordinate is "<", right = the highest is ">"
-        left, right = isinstance(parts[0].start, BeforePosition), isinstance(parts[-1].end, AfterPosition)
+        first, last = min(parts, key=lambda p: p.start), max(parts, key=lambda p: p.end)
+        left, right = isinstance(first.start, BeforePosition), isinstance(last.end, AfterPosition)
         if left or right:
             feat["partial"] = {"left": left, "right": right}
         features.append(feat)
@@ -205,6 +208,14 @@ def record_to_editor(record):
         "geneticCode": genetic_code(record),  # Cladia's own field; the editor ignores it
         "protein": is_protein(record),
     }
+
+
+def _editor_part(part, mixed):
+    """One part of a location as the editor's {start, end}; "strand" when the feature has
+    parts on both, "between" for a site between two bases (GenBank's 300^301)."""
+    start, end = int(part.start), int(part.end) - 1
+    return {**({"start": start - 1, "end": start, "between": True} if end < start else {"start": start, "end": end}),
+            **({"strand": part.strand} if mixed else {})}
 
 
 def own_description(text, *names):
@@ -270,10 +281,6 @@ def cds_protein(feature, seq, code):
     return str(protein).removesuffix("*")
 
 
-def _wraps_origin(sorted_parts, length):
-    return sorted_parts[0].start == 0 and sorted_parts[-1].end == length and len(sorted_parts) == 2
-
-
 # ── Writing ──────────────────────────────────────────────────────────────
 
 def editor_to_record(data, original=None):
@@ -285,11 +292,11 @@ def editor_to_record(data, original=None):
         record = original[:0]  # empty copy that keeps id, name, annotations...
         record.annotations = dict(original.annotations)
         record.dbxrefs = list(original.dbxrefs)
-        source = next((f for f in original.features if f.type == "source"), None)
+        sources = [f for f in original.features if f.type == "source"]
     else:
         from Bio.SeqRecord import SeqRecord
         record = SeqRecord(seq, id=data.get("name") or "unnamed")
-        source = None
+        sources = []
 
     record.seq = seq
     record.name = (data.get("name") or record.name or "unnamed").replace(" ", "_")
@@ -298,9 +305,12 @@ def editor_to_record(data, original=None):
     record.annotations["topology"] = "circular" if data.get("circular") else "linear"
 
     features = []
-    if source is not None:
-        features.append(SeqFeature(SimpleLocation(0, length, strand=1), type="source",
-                                   qualifiers=source.qualifiers))
+    for source in sources:  # (one, but for chimeras: those that cover only a part stay where they are)
+        if len(sources) == 1 or len(source) == len(original):
+            features.append(SeqFeature(SimpleLocation(0, length, strand=1), type="source",
+                                       qualifiers=source.qualifiers))
+        elif int(source.location.end) <= length:
+            features.append(source)
 
     # The editor sends features either as a list or as a dict keyed by id
     editor_features = data.get("features") or []
@@ -309,22 +319,44 @@ def editor_to_record(data, original=None):
     # Sort by position; features at the same position keep their original file order
     editor_features = sorted(editor_features, key=lambda f: (_first_start(f), _original_index(f)))
 
-    # A CDS whose DNA changed gets its /translation recomputed; untouched CDSs keep
-    # theirs exactly (it may use a code or exception Cladia doesn't know about).
+    # A CDS whose DNA changed gets its /translation recomputed; one with the bases (and
+    # the genetic code) of a CDS in the file keeps its own exactly (it may use a code or
+    # an exception Cladia doesn't know about). Found by content: the editor's ids are
+    # those of the file as it was opened, and undo can bring back older ones.
     # The editor sends the genetic code it shows, else it comes from the file.
-    old = {f"f{i}": f for i, f in enumerate(original.features)} if original is not None else {}
+    before, known = {}, set()
+    if original is not None:
+        shown = [f for f in original.features if f.type != "source"]
+        before = {_place(e): f.location for e, f in zip(record_to_editor(original)["features"], shown)}
+        known = {_coding(f, original.seq) for f in shown if f.type == "CDS"}
     code = int(data.get("geneticCode") or (genetic_code(original) if original is not None else 1))
     for feat in editor_features:
         f = _editor_feature_to_seqfeature(feat, length)
-        before = old.get(str(feat.get("id")))
-        table = lambda feature: feature.qualifiers.get("transl_table")  # a new genetic code: translated again
-        changed = (before is None or str(f.extract(seq)) != str(before.extract(original.seq))
-                   or table(f) != table(before))
-        if f.type == "CDS" and "translation" in f.qualifiers and changed:
+        if _place(feat) in before:  # not moved: its location exactly as the file has it
+            f.location = before[_place(feat)]
+        if f.type == "CDS" and "translation" in f.qualifiers and _coding(f, seq) not in known:
             f.qualifiers["translation"] = [cds_protein(f, seq, code)]
         features.append(f)
     record.features = features
     return record
+
+
+def _place(feat):
+    """Where an editor feature is, to compare."""
+    parts = feat.get("locations") or [feat]
+    partial = feat.get("partial") or {}
+    return (feat.get("type"), -1 if feat.get("strand") == -1 else 1, feat.get("operator") or "join",
+            bool(partial.get("left")), bool(partial.get("right")),
+            tuple((p["start"], p["end"], p.get("strand") if len(parts) > 1 else None, bool(p.get("between"))) for p in parts))
+
+
+def _coding(feature, seq):
+    """A CDS's bases and genetic code (its bases None when a part is in another record)."""
+    try:
+        bases = str(feature.extract(seq))
+    except ValueError:
+        bases = None
+    return bases, str((feature.qualifiers.get("transl_table") or [""])[0])
 
 
 def _original_index(feat):
@@ -339,16 +371,19 @@ def _first_start(feat):
 
 def _editor_feature_to_seqfeature(feat, length):
     strand = -1 if feat.get("strand") == -1 else 1
-    ranges = feat.get("locations") or [{"start": feat["start"], "end": feat["end"]}]
+    ranges = feat.get("locations") or [{k: feat[k] for k in ("start", "end", "between") if k in feat}]
+    mixed = any(r.get("strand") for r in ranges)  # parts on both strands: each its own, in reading order
 
     parts = []
     for r in ranges:
-        start, end = int(r["start"]), int(r["end"])
-        if start <= end:
-            parts.append(SimpleLocation(start, end + 1, strand=strand))
+        start, end, own = int(r["start"]), int(r["end"]), r.get("strand") or strand
+        if r.get("between") and end == start + 1:  # 300^301
+            parts.append(SimpleLocation(end, end, strand=own))
+        elif start <= end:
+            parts.append(SimpleLocation(start, end + 1, strand=own))
         else:  # crosses the origin of a circular sequence
-            parts.append(SimpleLocation(start, length, strand=strand))
-            parts.append(SimpleLocation(0, end + 1, strand=strand))
+            halves = [SimpleLocation(start, length, strand=own), SimpleLocation(0, end + 1, strand=own)]
+            parts += halves[::-1] if mixed and own == -1 else halves
 
     partial = feat.get("partial") or {}
     if partial.get("left") or partial.get("right"):  # <1..>500: the lowest start / highest end
@@ -356,16 +391,17 @@ def _editor_feature_to_seqfeature(feat, length):
         last = max(range(len(parts)), key=lambda k: int(parts[k].end))
         if partial.get("left"):
             p = parts[first]
-            parts[first] = SimpleLocation(BeforePosition(int(p.start)), p.end, strand=strand)
+            parts[first] = SimpleLocation(BeforePosition(int(p.start)), p.end, strand=p.strand)
         if partial.get("right"):
             p = parts[last]
-            parts[last] = SimpleLocation(p.start, AfterPosition(int(p.end)), strand=strand)
-    if strand == -1:
+            parts[last] = SimpleLocation(p.start, AfterPosition(int(p.end)), strand=p.strand)
+    if strand == -1 and not mixed:
         parts = parts[::-1]  # biological order for complement(join(...))
-    location = parts[0] if len(parts) == 1 else CompoundLocation(parts)
+    location = parts[0] if len(parts) == 1 else CompoundLocation(parts, operator=feat.get("operator") or "join")
 
     qualifiers = {k: (v if isinstance(v, list) else [v]) for k, v in (feat.get("notes") or {}).items()}
-    _sync_name(qualifiers, feat.get("name"))
+    if feat.get("name") != feat.get("type") or any(qualifiers.get(k) for k in NAME_KEYS):  # (unnamed: shown by its type)
+        _sync_name(qualifiers, feat.get("name"))
     return SeqFeature(location, type=feat.get("type") or "misc_feature", qualifiers=qualifiers)
 
 
@@ -450,10 +486,7 @@ def write_record(record, path):
 
     Atomic: a crash mid-save never leaves a half-written file.
     """
-    path = Path(path)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(records_text(record, file_format(path)), encoding="utf-8")
-    replace_file(tmp, path)
+    write_whole(path, records_text(record, file_format(path)))
 
 
 def when_free(action):
@@ -470,6 +503,21 @@ def when_free(action):
 
 def replace_file(new, target):
     when_free(lambda: Path(new).replace(target))
+
+
+def write_whole(path, data):
+    """Text or bytes into a file, whole or not at all: written beside it, on the disk
+    (a power cut can otherwise leave the new name with nothing in it), then swapped in."""
+    path = Path(path)
+    staging = path.with_name(path.name + ".saving")
+    try:
+        with open(staging, "wb") as f:
+            f.write(data.encode("utf-8") if isinstance(data, str) else data)
+            f.flush()
+            os.fsync(f.fileno())
+        replace_file(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def records_text(records, fmt):

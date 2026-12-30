@@ -88,14 +88,54 @@ SETTINGS = {
 }
 
 
-def settings():
-    path = APP_DIR / "settings.json"
+def _patiently(action):
+    """A file action, tried again for ~2 s while Windows says another request has the file."""
+    for attempt in range(40):
+        try:
+            return action()
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.05)
+
+
+def read_json(path, changing=False):
+    """A small settings file as a dict ({} when there is none yet). changing: it is about to
+    be written with a change, so one that can't be read is an error, not empty, and a
+    damaged one is kept beside it."""
     try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = {}
-    if not isinstance(saved, dict):
-        saved = {}
+        data = json.loads(_patiently(lambda: path.read_text(encoding="utf-8")))
+    except FileNotFoundError:
+        return {}
+    except OSError:
+        if changing:
+            raise
+        return {}
+    except ValueError:
+        if changing:
+            path.replace(path.with_name(f"{path.stem}.damaged{path.suffix}"))
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def write_json(path, data, private=False):
+    """Written whole, on the disk, then swapped in. private: readable by this user only (Linux)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(path.name + ".tmp")
+    try:
+        with open(temporary, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())
+        if private and os.name != "nt":
+            temporary.chmod(0o600)
+        _patiently(lambda: temporary.replace(path))
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def settings(changing=False):
+    saved = read_json(APP_DIR / "settings.json", changing)
     result = {**deepcopy(SETTINGS), **{k: v for k, v in saved.items() if k in SETTINGS}}
     layout = result["tree_layout"]
     if layout is not None:
@@ -120,7 +160,7 @@ def setting(name):
 
 def save_settings(changes):
     with _SETTINGS_LOCK:
-        current = settings()
+        current = settings(changing=True)
         new = {**current, **{k: v for k, v in changes.items() if k in SETTINGS}}
         if "tree_layout" in changes:
             new["tree_layout"] = {**TREE_LAYOUT_DEFAULTS, **(current["tree_layout"] or {}),
@@ -128,18 +168,11 @@ def save_settings(changes):
         if "library_view" in changes:
             new["library_view"] = {**LIBRARY_VIEW_DEFAULTS, **(current["library_view"] or {}),
                                    **changes["library_view"]}
-        APP_DIR.mkdir(parents=True, exist_ok=True)
-        temporary = APP_DIR / "settings.json.tmp"
-        try:
-            temporary.write_text(json.dumps(new, indent=1), encoding="utf-8")
-            for attempt in range(40):  # another request may be reading it (Windows refuses the swap meanwhile)
-                try:
-                    temporary.replace(APP_DIR / "settings.json")
-                    break
-                except PermissionError:
-                    if attempt == 39:
-                        raise
-                    time.sleep(0.05)
-        finally:
-            temporary.unlink(missing_ok=True)
+        write_json(APP_DIR / "settings.json", new)
         return new
+
+
+def change_setting(name, change):
+    """One setting replaced by change(its value now): two changes at once both stay."""
+    with _SETTINGS_LOCK:
+        return save_settings({name: change(settings(changing=True)[name])})

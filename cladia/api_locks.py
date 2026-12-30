@@ -16,22 +16,24 @@ class LockRequest(BaseModel):
 def take_locks(req: LockRequest):
     """Takes (or renews) the locks on these items for a window, all or none."""
     context._window.set(req.window)
+    (context.UNSAVED.add if req.dirty else context.UNSAVED.discard)(req.window)
     now = time.time()
     if req.ids and all(context.LOCKS.get(i, {}).get("window") == req.window and context.LOCKS[i]["until"] >= now for i in req.ids):
         # a renewal (every 5 s): no need to wait for a slow library write, the items are this window's already
         for item_id in req.ids:
-            context.LOCKS[item_id] = {"window": req.window, "until": now + context.LOCK_SECONDS, "dirty": req.dirty}
+            context.LOCKS[item_id] = {"window": req.window, "until": now + context.LOCK_SECONDS}
         return {"ok": True}
     with library._writing:  # taking them: not in the middle of a change to them
         _free(*req.ids)
         for item_id in req.ids:
-            context.LOCKS[item_id] = {"window": req.window, "until": time.time() + context.LOCK_SECONDS, "dirty": req.dirty}
+            context.LOCKS[item_id] = {"window": req.window, "until": time.time() + context.LOCK_SECONDS}
     return {"ok": True}
 
 @router.post("/api/locks/release")
 def release_locks(req: LockRequest):
     """A window's locks go (these, or all of them when none are named)."""
+    context.UNSAVED.discard(req.window)
     for key, lock in list(context.LOCKS.items()):
         if lock["window"] == req.window and (not req.ids or key in req.ids):
-            del context.LOCKS[key]
+            context.LOCKS.pop(key, None)
     return {"ok": True}

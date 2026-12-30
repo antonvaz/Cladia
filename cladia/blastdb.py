@@ -53,10 +53,6 @@ def databases():
     return result
 
 
-def _save(dbs):
-    config.save_settings({"blast_databases": dbs})
-
-
 def _check_name(name):
     name = name.strip()
     if not name:
@@ -68,7 +64,7 @@ def _check_name(name):
 
 def _register(name, path, dbtype, own, **extra):
     db = {"name": name, "path": str(path), "type": dbtype, "own": own, "added": time.strftime("%Y-%m-%d"), **extra}
-    _save(config.setting("blast_databases") + [db])
+    config.change_setting("blast_databases", lambda dbs: dbs + [db])
     return db
 
 
@@ -80,7 +76,7 @@ def remove(name):
         raise ValueError(f"No database called {name}")
     if db["own"] and Path(db["path"]).parent.parent == folder():
         shutil.rmtree(Path(db["path"]).parent, ignore_errors=True)
-    _save([d for d in dbs if d["name"] != name])
+    config.change_setting("blast_databases", lambda dbs: [d for d in dbs if d["name"] != name])
 
 
 # ── Adding one you have ──────────────────────────────────────────────────

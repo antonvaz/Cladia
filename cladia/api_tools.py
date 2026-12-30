@@ -39,7 +39,7 @@ def tool_engines():
 def check_tool_engines():
     """Settings › Tools: installed tools whose files are gone are offered to install again."""
     from .tool_install import check_installed
-    if any(j["kind"] in ("tool-install", "tool-uninstall") and j["status"] in ("queued", "running") for j in jobs.JOBS.values()):
+    if any(j["kind"] in ("tool-install", "tool-uninstall") and j["status"] in ("queued", "running") for j in list(jobs.JOBS.values())):
         return {"gone": []}  # (half made until the job ends)
     return {"gone": check_installed()}
 
@@ -148,7 +148,7 @@ def _facts(job):
 @router.get("/api/jobs")
 def list_jobs():
     """This session's jobs, newest first (earlier ones are in the archive, /api/logs)."""
-    return sorted((_facts(j) for j in jobs.JOBS.values()), key=lambda j: j.get("created") or 0, reverse=True)
+    return sorted((_facts(j) for j in list(jobs.JOBS.values())), key=lambda j: j.get("created") or 0, reverse=True)
 
 
 @router.get("/api/logs")

@@ -360,8 +360,8 @@ def import_zip(source, name="Imported project", check=None, progress=None):
     try:
         manifest = validate_zip(source, staging, check, progress)
         folder, n = name, 2
-        existing = library.folders()
-        while folder in existing:
+        existing = {f.lower() for f in library.folders()}
+        while folder.lower() in existing:
             folder, n = f"{name} {n}", n + 1
         oldids = {e["id"] for e in manifest["entries"]} | {m["entry"]["id"] for m in manifest["trash"]}
         ids = {i: uuid.uuid4().hex[:12] for i in oldids}
@@ -419,7 +419,7 @@ def import_zip(source, name="Imported project", check=None, progress=None):
             # Other windows may have changed folders/items while validation ran.
             existing = library.folders()
             folder, n = name, 2
-            while folder in existing:
+            while folder.lower() in {f.lower() for f in existing}:
                 folder, n = f"{name} {n}", n + 1
             for entry, original in zip(added, manifest["entries"]):
                 entry["folder"] = folder + ("/" + original["folder"] if original.get("folder") else "")
@@ -519,6 +519,8 @@ def _recover_export(staging, data):
 def recover_transfers():
     """Called once at startup, before accepting requests or starting jobs."""
     issues, removed = [], 0
+    for left in transfer_root().glob("upload-*"):  # reads or a BAM sent by the page, whose job didn't end
+        shutil.rmtree(left, ignore_errors=True) if left.is_dir() else left.unlink(missing_ok=True)
     for staging in transfer_root().iterdir():
         if not staging.is_dir() or staging.is_symlink() or not re.fullmatch(r"(?:import|export|preview)-[a-zA-Z0-9_]+", staging.name):
             continue

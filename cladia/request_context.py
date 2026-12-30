@@ -21,10 +21,11 @@ def _result_folder(req, items):
     return library.result_folder(items, req.folder if "folder" in req.model_fields_set else library.DEFAULT_FOLDER)
 
 
-LOCK_SECONDS = 15
+LOCK_SECONDS = 90  # the page renews every 5 s, but once a minute when its window has been hidden a while
 
 
-LOCKS = {}  # item id -> {"window", "until", "dirty" (it has unsaved changes)}
+LOCKS = {}  # item id -> {"window", "until"}
+UNSAVED = set()  # the windows with unsaved changes: until they say otherwise, whatever happens to their locks
 
 
 _window = ContextVar("window", default=None)
@@ -66,7 +67,7 @@ def _held_elsewhere(item_id):
     now = time.time()
     for key, lock in list(LOCKS.items()):
         if lock["until"] < now:
-            del LOCKS[key]
+            LOCKS.pop(key, None)
         elif lock["window"] != _window.get() and (
                 key == item_id or key.startswith(f"{item_id}-") or item_id.startswith(f"{key}-")):
             return True
@@ -84,7 +85,7 @@ def _free(*item_ids):
 
 def unsaved_windows():
     """The windows that have unsaved changes (for closing: __main__.py)."""
-    return {lock["window"] for lock in LOCKS.values() if lock["dirty"] and lock["until"] >= time.time()}
+    return set(UNSAVED)
 
 
 class IdsRequest(BaseModel):

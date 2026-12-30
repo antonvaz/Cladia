@@ -45,7 +45,7 @@ from . import config, formats, gff, graph, history, mapping, metatable, sanger, 
 from .genbank import (circularized, cds_protein, decode, end_overlap, editor_to_record, feature_name, file_format, genetic_code, is_protein,
                       looks_protein, own_description,
                       read_records, record_to_editor, records_text, replace_file, sniff, when_free, write_fasta,
-                      write_record)
+                      write_record, write_whole)
 
 TREE_EXT = {".nwk", ".newick", ".tre", ".tree", ".treefile"}
 _scan_cache = {}  # path -> ((mtime, size, file id), (record index, record meta)); avoids re-reading unchanged files
@@ -124,9 +124,54 @@ def set_provenance(item_ids, provenance):
 def _save(entries, folders=None):
     """folders: the folder names (None: kept as they are)."""
     data = {"entries": entries, "folders": _load_all()["folders"] if folders is None else folders}
-    tmp = _items_file().with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    replace_file(tmp, _items_file())  # (a request may be reading it: Windows refuses the swap meanwhile)
+    backup = _backup_file()
+    if not backup.exists() or time.time() - backup.stat().st_mtime > BACKUP_EVERY:
+        back_up_items()
+    write_whole(_items_file(), json.dumps(data, indent=1))
+
+
+# The list says which file is which: without it the library is a folder of loose files.
+# A copy is kept beside it, at most BACKUP_EVERY older than the last change before it.
+BACKUP_EVERY = 600  # s
+
+
+def _backup_file():
+    return config.APP_DIR / "items.backup.json"
+
+
+def back_up_items():
+    """A copy of items.json, when it can be read (a damaged one mustn't replace a good copy)."""
+    try:
+        text = _items_file().read_text(encoding="utf-8")
+        json.loads(text)["entries"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    write_whole(_backup_file(), text)
+
+
+@writes
+def recover_items():
+    """At startup: a damaged or lost items.json is replaced by its backup (the damaged one is
+    kept). Returns what to tell the user, or None."""
+    path, backup = _items_file(), _backup_file()
+    try:
+        json.loads(path.read_text(encoding="utf-8"))["entries"]
+        back_up_items()
+        return None
+    except FileNotFoundError:
+        if not backup.exists():
+            return None  # a new library
+        kept = ""
+    except (ValueError, KeyError, TypeError):
+        if not backup.exists():
+            raise ValueError(f"The library's list ({path}) is damaged and has no backup. Your files are still in {library_dir()}")
+        damaged = path.with_name(f"items.damaged-{time.strftime('%Y%m%d-%H%M%S')}.json")
+        path.rename(damaged)
+        kept = f" (kept as {damaged.name})"
+    when = time.strftime("%d %b %Y %H:%M", time.localtime(backup.stat().st_mtime))
+    write_whole(path, backup.read_text(encoding="utf-8"))
+    return (f"The library's list was damaged or missing{kept}, so its backup of {when} is in use. Items added after that "
+            f"aren't in the list, but their files are still in {library_dir()}: Settings > Storage > Check library names them.")
 
 
 # ── Folders ──────────────────────────────────────────────────────────────
@@ -177,8 +222,8 @@ def _check_name(name, parent, but=None):
 @writes
 def free_folder_name(name, parent=None):
     """name, or "name 2", "name 3"... if `parent` already has a folder of that name."""
-    taken, n, candidate = set(folders()), 2, name
-    while _join(parent, candidate) in taken:
+    taken, n, candidate = {f.lower() for f in folders()}, 2, name
+    while _join(parent, candidate).lower() in taken:
         candidate, n = f"{name} {n}", n + 1
     return candidate
 
@@ -443,12 +488,7 @@ def _splice(path, replacements):
             pieces.append(records_text(replacements[i], file_format(path)).encode("utf-8"))
         last = end
     pieces.append(data[last:])
-    staging = path.with_name(path.name + ".saving")
-    try:
-        staging.write_bytes(b"".join(pieces))
-        replace_file(staging, path)
-    finally:
-        staging.unlink(missing_ok=True)
+    write_whole(path, b"".join(pieces))
 
 
 def items():
@@ -580,6 +620,15 @@ def records(item):
 
 # ── Importing ────────────────────────────────────────────────────────────
 
+def _free_stem(name, *endings):
+    """A file name for an item kept as several files (<stem>.mapping.json, <stem>.bam...):
+    one that none of them has yet."""
+    stem, n = safe_name(name), 2
+    while any((library_dir() / (stem + ending)).exists() for ending in endings):
+        stem, n = f"{safe_name(name)}_{n}", n + 1
+    return stem
+
+
 def _guess_kind(path, recs):
     """FASTA with several equal-length, gapped sequences = an alignment."""
     if file_format(path) == "fasta" and len(recs) > 1:
@@ -601,11 +650,12 @@ def _store_text(source, raw, text, target):
     """Copies a file into the library as UTF-8 (byte for byte when it already is;
     source None: it was compressed, the text is written)."""
     if source is None or raw.startswith(codecs.BOM_UTF8) or text.encode("utf-8") != raw:
-        target.write_text(text, encoding="utf-8")
+        write_whole(target, text)
     else:
         shutil.copyfile(source, target)
 
 
+@writes
 def _import_file(path):
     """One file into the library; returns the new item's id, or a list of ids (a
     NEXUS file with an alignment and a tree). Raises ValueError."""
@@ -736,6 +786,7 @@ def _import_file(path):
     raise ValueError("not a GenBank, GFF3, FASTA, Clustal, Newick or GFA file")
 
 
+@writes
 def _add_snapgene(raw, path):
     """A SnapGene .dna file as a GenBank sequence (sequence, features, topology, notes;
     SnapGene's own extras, such as enzyme sites and history, are not kept)."""
@@ -751,6 +802,7 @@ def _add_snapgene(raw, path):
     return _register(target, "sequence", {"name": record.name})
 
 
+@writes
 def _add_blast_tabular(text, name):
     """BLAST+ -outfmt 6 as results items (one per query, as a search makes them). The
     file has no query length, subject length, titles or organisms: those columns stay empty;
@@ -780,6 +832,7 @@ def _add_blast_tabular(text, name):
     return ids if len(ids) > 1 else ids[0]
 
 
+@writes
 def _add_alignment(records, name):
     if len(records) < 2:
         raise ValueError("an alignment needs at least two sequences")
@@ -788,6 +841,7 @@ def _add_alignment(records, name):
     return _register(target, "alignment", {"name": name})
 
 
+@writes
 def _add_tree(trees, name, original=None):
     """One tree as an item: `original` Newick text kept as it is, else written from
     the tree (supports from comments become labels). Files of many trees
@@ -798,7 +852,7 @@ def _add_tree(trees, name, original=None):
         raise ValueError(f"{len(trees)} trees in one file (bootstrap or MCMC samples?): Cladia shows single "
                          "trees, e.g. the consensus tree made from them")
     target = unique_path(library_dir() / f"{safe_name(name)}.nwk")
-    target.write_text(original if original is not None else formats.newick_text(trees[0]), encoding="utf-8")
+    write_whole(target, original if original is not None else formats.newick_text(trees[0]))
     return _register(target, "tree", {"name": name})
 
 
@@ -856,16 +910,17 @@ def import_paths(paths, folder=None, remember=True, notes=None):
 def import_text(filename, text, folder=None, data=None, notes=None):
     """Browser mode (no real file paths): the file's text was uploaded (data: the
     bytes of a binary file, e.g. an .ab1 trace). notes: as import_paths'."""
-    staging = config.APP_DIR / "upload" / Path(filename).name
-    staging.parent.mkdir(exist_ok=True)
-    if data is not None:
-        staging.write_bytes(data)
-    else:
-        staging.write_text(text, encoding="utf-8", newline="")
+    staged = config.APP_DIR / "upload" / uuid.uuid4().hex  # (two files of one name may come at once)
+    staged.mkdir(parents=True)
+    staging = staged / Path(filename).name
     try:
+        if data is not None:
+            staging.write_bytes(data)
+        else:
+            staging.write_text(text, encoding="utf-8", newline="")
         return import_paths([staging], folder, remember=False, notes=notes)
     finally:
-        staging.unlink()
+        shutil.rmtree(staged, ignore_errors=True)
 
 
 # ── Sanger reads ─────────────────────────────────────────────────────────
@@ -884,7 +939,7 @@ def add_read(path, name=None):
     target = unique_path(library_dir() / f"{safe_name(name)}.gb")
     write_record(sanger.read_record(trace, name, start, end), target)
     side = unique_path(library_dir() / f"{target.stem}.trace.json")
-    side.write_text(json.dumps(sanger.stored(trace, start, end)), encoding="utf-8")
+    write_whole(side, json.dumps(sanger.stored(trace, start, end)))
     return _register(target, "sequence", {"name": name, "trace": side.name})
 
 
@@ -898,27 +953,30 @@ def trace_data(item):
 def retrim(item, limit):
     """A read trimmed again from its whole trace (limit: the error probability;
     0: not trimmed). Its sequence is rewritten from the base calls: edits and
-    annotations made since are lost."""
+    annotations made since are only in its saved versions."""
     trace = trace_data(item)
     start, end = sanger.trim(trace, limit)
     if end - start < 1:
         raise ValueError("nothing of the read is that good: try a higher error limit")
     record = sanger.read_record(trace, item["name"], start, end)
-    write_record(record, Path(item["path"]))
-    side = library_dir() / item["trace"]
-    staging = side.with_name(side.name + ".saving")
-    staging.write_text(json.dumps({**trace, "start": start, "end": end}), encoding="utf-8")
-    replace_file(staging, side)
+    save_record(item, record)
+    write_whole(library_dir() / item["trace"], json.dumps({**trace, "start": start, "end": end}))
     return {"start": start, "end": end, "length": len(trace["bases"])}
 
 
 def _no_reads(chosen):
+    """What a list's records can't carry along: traces and data tracks."""
+    tracked = [it["label"] for it in chosen if it.get("tracks") and not it["parent"]]
+    if tracked:
+        raise ValueError(f"A list can't keep data tracks: {', '.join(tracked[:3])}{'…' if len(tracked) > 3 else ''}. "
+                         "Remove the tracks first (Show ▾), or put the sequences in a folder instead.")
     reads = [it["label"] for it in chosen if it.get("trace")]
     if reads:
         raise ValueError(f"Sanger reads stay sequences of their own (a list can't keep their traces): "
                          f"{', '.join(reads[:3])}{'…' if len(reads) > 3 else ''}. Put them in a folder instead.")
 
 
+@writes
 def add_output(source, name, kind=None, extra=None):
     """Copies a job's result file into the library; returns the new item's id."""
     source = Path(source)
@@ -929,11 +987,13 @@ def add_output(source, name, kind=None, extra=None):
     return _register(target, kind, {"name": name, **(extra or {})})
 
 
+@writes
 def add_alignment(records, name):
     """Aligned records as a new alignment named `name`."""
     return _add_alignment(records, name)
 
 
+@writes
 def add_sequence(record, name):
     """A record as a new sequence item named `name` (its record named the same)."""
     record.name = re.sub(r"\s+", "_", name.strip()) or "sequence"
@@ -948,7 +1008,7 @@ def add_graph(text, name):
     """GFA text as a new assembly graph item named `name`."""
     graph.read_gfa(text)  # (a check)
     target = unique_path(library_dir() / f"{safe_name(name)}.gfa")
-    target.write_text(text, encoding="utf-8")
+    write_whole(target, text)
     return _register(target, "graph", {"name": name.strip()})
 
 
@@ -965,10 +1025,10 @@ def add_list(records, name):
 @writes
 def add_comparison(result, name, xmfa):
     """A genome comparison (mauve_job) as a new item, its XMFA kept beside it."""
-    target = unique_path(library_dir() / f"{safe_name(name)}.compare.json")
-    stem = target.name[: -len(".compare.json")]
-    target.write_text(json.dumps(result), encoding="utf-8")
+    stem = _free_stem(name, ".compare.json", ".xmfa")
     shutil.copyfile(xmfa, library_dir() / f"{stem}.xmfa")
+    target = library_dir() / f"{stem}.compare.json"
+    write_whole(target, json.dumps(result))
     return _register(target, "comparison", {"name": name, "xmfa": f"{stem}.xmfa"})
 
 
@@ -1015,15 +1075,13 @@ def save_alignment_variants(item, vcf_text, reference, expected_source_hash=None
     if not entry.get("variants"):
         entry["variants"] = unique_path(library_dir() / f"{entry['id']}.variants.vcf").name
     path = library_dir() / entry["variants"]
-    staging = path.with_name(path.name + ".saving")
-    staging.write_text(vcf_text, encoding="utf-8")
     owner = f"{entry['id']}_variants"
     if path.exists():
         history.checkpoint(owner, path)
     else:
         history.checkpoint_bytes(owner, b"")
     with history.protect(path, [owner]):
-        replace_file(staging, path)
+        write_whole(path, vcf_text)
         history.checkpoint(owner, path)
         entry["variants_reference"] = reference
         entry["variants_source_hash"] = source_hash
@@ -1089,9 +1147,7 @@ def figure_data(figure):
 
 
 def _write_figure(path, data):
-    staging = path.with_name(path.name + ".saving")  # written whole, then swapped in
-    staging.write_text(json.dumps({"version": 1, **data}), encoding="utf-8")
-    replace_file(staging, path)
+    write_whole(path, json.dumps({"version": 1, **data}))
 
 
 def _figure_name(source):
@@ -1223,18 +1279,22 @@ def extract_block(item, index):
 def add_mapping(result, name, bam=None, reads=None):
     """A mapping job's result as a new item; bam: the BAM to keep with it (and its
     index); reads: the reads sidecar (one line a read) the view reads windows from."""
-    target = unique_path(library_dir() / f"{safe_name(name)}.mapping.json")
-    stem = target.name[: -len(".mapping.json")]
-    target.write_text(json.dumps(result), encoding="utf-8")
-    extra = {"name": name}
-    if bam:
-        shutil.copyfile(bam, library_dir() / f"{stem}.bam")
-        shutil.copyfile(f"{bam}.bai", library_dir() / f"{stem}.bam.bai")
-        extra["bam"] = f"{stem}.bam"
-    if reads:
-        shutil.copyfile(reads, library_dir() / f"{stem}.reads.tsv")
-        extra["reads"] = f"{stem}.reads.tsv"
-    return _register(target, "mapping", extra)
+    sources = {**({".bam": bam, ".bam.bai": f"{bam}.bai"} if bam else {}), **({".reads.tsv": reads} if reads else {})}
+    copies = {ending: library_dir() / f"{uuid.uuid4().hex}.copying" for ending in sources}
+    try:
+        for ending, source in sources.items():  # (gigabytes, maybe: the library isn't held meanwhile)
+            shutil.copyfile(source, copies[ending])
+        with _writing:
+            stem = _free_stem(name, ".mapping.json", ".bam", ".bam.bai", ".reads.tsv")
+            for ending, copy in copies.items():
+                when_free(lambda: copy.rename(library_dir() / (stem + ending)))
+            target = library_dir() / f"{stem}.mapping.json"
+            write_whole(target, json.dumps(result))
+            return _register(target, "mapping", {"name": name, **({"bam": f"{stem}.bam"} if bam else {}),
+                                                 **({"reads": f"{stem}.reads.tsv"} if reads else {})})
+    finally:
+        for copy in copies.values():
+            copy.unlink(missing_ok=True)
 
 
 @writes
@@ -1257,7 +1317,7 @@ def set_mapping_reads_mode(item_id, mode):
 def add_blast(results, name):
     """BLAST results (tool_plugins.ncbi_blast.run_search) kept as an item."""
     target = unique_path(library_dir() / f"{safe_name(name)}.blast.json")
-    target.write_text(json.dumps(results), encoding="utf-8")
+    write_whole(target, json.dumps(results))
     return _register(target, "blast", {"name": name})
 
 
@@ -1279,7 +1339,7 @@ def set_graph_hits(item, result):
     entries = load()
     entry = next(e for e in entries if e["id"] == item["id"])
     name = entry.get("hits") or unique_path(library_dir() / f"{Path(entry['file']).stem}.hits.json").name
-    (library_dir() / name).write_text(json.dumps(result), encoding="utf-8")
+    write_whole(library_dir() / name, json.dumps(result))
     entry["hits"] = name
     _save(entries)
 
@@ -1290,9 +1350,9 @@ def clear_graph_hits(item):
     entries = load()
     entry = next(e for e in entries if e["id"] == item["id"])
     name = entry.pop("hits", None)
+    _save(entries)
     if name:
         when_free(lambda: (library_dir() / name).unlink(missing_ok=True))
-    _save(entries)
 
 
 # ── Variants (VCF files as items) ─────────────────────────────────────────
@@ -1376,7 +1436,7 @@ def add_vcf(text, name):
     reference, chrom, note = _vcf_reference(text)
     counts, _ = vcf_sites(text)
     target = unique_path(library_dir() / f"{safe_name(name)}.vcf")
-    target.write_text(text if text.endswith("\n") else text + "\n", encoding="utf-8")
+    write_whole(target, text if text.endswith("\n") else text + "\n")
     extra = {"name": name, "chrom": chrom, "sites": counts.get(chrom) if chrom else sum(counts.values()),
              "link_note": note or None}
     if reference:
@@ -1408,7 +1468,7 @@ def variants_data(item):
 @writes
 def add_reads(manifest, read_files, name):
     target = unique_path(library_dir() / f"{safe_name(name)}.reads.json")
-    target.write_text(json.dumps(manifest), encoding="utf-8")
+    write_whole(target, json.dumps(manifest))
     return _register(target, "reads", {"name": name, "read_files": list(read_files)})
 
 
@@ -1425,10 +1485,10 @@ def drop_read_files(item):
     entries = load()
     entry = next(e for e in entries if e["id"] == item["id"])
     gone = entry.get("read_files") or []
-    for name in gone:
-        when_free(lambda n=name: (library_dir() / n).unlink(missing_ok=True))
     entry["read_files"], entry["reads_removed"] = [], True
     _save(entries)
+    for name in gone:
+        when_free(lambda n=name: (library_dir() / n).unlink(missing_ok=True))
     return len(gone)
 
 
@@ -1446,20 +1506,19 @@ def data_tracks(item):
 def _save_tracks(item, every):
     entries = load()
     entry = next(e for e in entries if e["id"] == item["id"])
-    if not every:
-        name = entry.pop("tracks", None)
-        if name:
-            when_free(lambda: (library_dir() / name).unlink(missing_ok=True))
-    else:
-        name = entry.get("tracks") or unique_path(library_dir() / f"{Path(entry['file']).stem}.tracks.json").name
-        path = library_dir() / name
-        staging = path.with_name(path.name + ".saving")
-        staging.write_text(json.dumps({"tracks": every}), encoding="utf-8")
-        replace_file(staging, path)
+    name = entry.get("tracks") or unique_path(library_dir() / f"{Path(entry['file']).stem}.tracks.json").name
+    path = library_dir() / name
+    if every:
+        write_whole(path, json.dumps({"tracks": every}))
         entry["tracks"] = name
-    _save(entries)
+        _save(entries)
+    else:
+        entry.pop("tracks", None)
+        _save(entries)
+        when_free(lambda: path.unlink(missing_ok=True))
 
 
+@writes
 def add_tracks(text, target, filename="track"):
     """A bedGraph or WIG file's values onto `target` (its only chromosome, or the
     one naming the sequence). Returns the names of the tracks added."""
@@ -1487,6 +1546,7 @@ def add_tracks(text, target, filename="track"):
     return [track["name"]]
 
 
+@writes
 def remove_track(item, name):
     every = data_tracks(item)
     if not any(t["name"] == name for t in every):
@@ -1508,10 +1568,11 @@ def add_primers(result, name):
     """Primer results (tool_plugins.primer3.run_design, primer_test_job) kept as an item;
     "mode" (design/test) goes in the list too: the two are separate sections."""
     target = unique_path(library_dir() / f"{safe_name(name)}.primers.json")
-    target.write_text(json.dumps(result), encoding="utf-8")
+    write_whole(target, json.dumps(result))
     return _register(target, "primers", {"name": name, "mode": result.get("mode", "design")})
 
 
+@writes
 def fix_primer_modes():
     """Entries made before the mode was kept: read it from each item's file once."""
     entries = load()
@@ -1716,6 +1777,7 @@ def consensus_record(item):
     return record, name
 
 
+@writes
 def same_folder(new_id, source):
     """A new item made from `source` goes into its folder; returns the new id."""
     folder = folder_of(source)
@@ -1836,6 +1898,19 @@ def import_annotations(text, target=None):
 
 # ── Changing and removing ────────────────────────────────────────────────
 
+def _save_members(item, members, new):
+    """Changed records ({record: SeqRecord}) of a list, in one rewrite of its file (one
+    saved version, of the whole list), or of a sequence."""
+    if item["kind"] != "list":
+        for m in members:
+            if m["record"] in new:
+                save_record(m, new[m["record"]])
+    elif new:
+        path = Path(item["path"])
+        with _saving(item["id"], path):
+            _splice(path, new)
+
+
 @writes
 def remove_annotations(item_ids):
     """Every feature but the source taken off these sequences (a list: all of its
@@ -1850,11 +1925,7 @@ def remove_annotations(item_ids):
             gone += len(record.features) - len(kept)
             record.features = kept
             new[m["record"]] = record
-        if item["kind"] == "list":
-            _splice(Path(item["path"]), new)
-        else:
-            for m in members:
-                save_record(m, new[m["record"]])
+        _save_members(item, members, new)
     return gone
 
 
@@ -1865,7 +1936,8 @@ def circularize(item_ids, min_overlap=30):
     none}: sequences changed, already circular, and without such an overlap."""
     done, circular, none = [], 0, 0
     for item in [get_item(i) for i in item_ids]:
-        for m in children(item):
+        members, changed = children(item), {}
+        for m in members:
             record = records(m)[0]
             if record.annotations.get("topology") == "circular":
                 circular += 1
@@ -1875,9 +1947,20 @@ def circularize(item_ids, min_overlap=30):
                 none += 1
                 continue
             new, dropped = circularized(record, size)
-            save_record(m, new)
+            changed[m["record"]] = new
             done.append({"label": m["label"], "trimmed": size, "dropped": dropped})
+        _save_members(item, members, changed)
     return {"done": done, "circular": circular, "none": none}
+
+
+@contextmanager
+def _saving(owner, path):
+    """A change to an item's file, with the state before and after among its saved
+    versions; if it fails, the file and its versions go back to how they were."""
+    history.checkpoint(owner, path)
+    with history.protect(path, [owner]):
+        yield
+        history.checkpoint(owner, path)
 
 
 # A sequence of a big list keeps versions of its own record, not of the whole file:
@@ -1953,22 +2036,22 @@ def save_record(item, record):
             _follow_record_name(updated, record_owner, item["name"])
         return
     owner = item.get("parent") or item["id"]
-    history.checkpoint(owner, path)
-    with history.protect(path, [owner]):
+    with _saving(owner, path):
         if item["parent"]:
             _splice(path, {item["record"]: record})
         else:
             write_record(record, path)
-        history.checkpoint(owner, path)
 
 
 @writes
 def saved_versions(item):
+    """An item's saved versions. A state that isn't among them yet (changed by an older
+    Cladia without a version) is recorded first: restoring another one keeps it."""
     record_owner = _record_history(item)
-    if record_owner:
-        return {**history.versions(record_owner), "owner": record_owner, "whole_list": False}
-    owner = item.get("parent") or item["id"]
-    return {**history.versions(owner), "owner": owner, "whole_list": bool(item.get("parent"))}
+    owner = record_owner or item.get("parent") or item["id"]
+    if history.current_hash(owner):
+        history.checkpoint_bytes(owner, _record_bytes(item) if record_owner else Path(item["path"]).read_bytes())
+    return {**history.versions(owner), "owner": owner, "whole_list": bool(item.get("parent")) and not record_owner}
 
 
 @writes
@@ -2031,19 +2114,16 @@ def apply_annotation_group(results, busy):
             if topology:
                 result.annotations["topology"] = topology
             result.dbxrefs = list(original.dbxrefs)
-        history.checkpoint(owner, path)
-        with history.protect(path, [owner]):
+        with _saving(owner, path):
             if first.get("parent"):
                 _splice(path, replacements)
             else:
                 write_record(replacements[0], path)
-            history.checkpoint(owner, path)
         return True
     except (KeyError, FileNotFoundError):
         return False
 
 
-@writes
 def _source_feature(record):
     """The record's source feature (the first; GenBank has one), or None."""
     for feature in record.features:
@@ -2257,6 +2337,7 @@ def edit_metadata(item, fields):
     return record_metadata(item)
 
 
+@writes
 def rename(item, new_name):
     """A new name for an item. A sequence's record is renamed too (LOCUS name, and
     the id when it was the name, as for FASTA imports), so the name goes with it on
@@ -2320,12 +2401,10 @@ def save_alignment(item, rows):
     records = _alignment_records_for_rows(item, rows)
     for record, row in zip(records, rows):
         record.seq = Seq(row["sequence"])
-    staging = path.with_name(path.name + ".saving")
-    write_fasta(records, staging)
     if item.get("id"):
         history.checkpoint(item["id"], path)
     with history.protect(path, [item["id"]] if item.get("id") else []):
-        replace_file(staging, path)
+        write_whole(path, records_text(records, "fasta"))
         if item.get("id"):
             history.checkpoint(item["id"], path)
 
@@ -2428,7 +2507,9 @@ def remove(item_ids, trash=False):
     trash: kept in the trash instead (the Delete command; the moves that remove
     what they copied elsewhere, as Group, don't)."""
     with _Deletion() as transaction:
-        _remove_items(item_ids, trash, transaction)
+        shortened = _remove_items(item_ids, trash, transaction)
+    for list_id, path in shortened:
+        history.checkpoint(list_id, path)
 
 
 class _Deletion:
@@ -2486,7 +2567,7 @@ class _Deletion:
 def _remove_items(item_ids, trash, transaction):
     targets = [it for it in items() if it["id"] in item_ids]
     whole = {it["id"] for it in targets if not it["parent"]}
-    entries = load()
+    entries, shortened = load(), []
 
     # Records taken out of lists (unless the whole list goes)
     by_list = {}
@@ -2499,19 +2580,25 @@ def _remove_items(item_ids, trash, transaction):
         if len({m["record"] for m in members}) < len(record_index(path)):
             if trash:
                 _trash_members(entry, members, transaction.created)
+            history.checkpoint(list_id, path)
             with transaction.backup(path):
                 _splice(path, {m["record"]: None for m in members})
+            shortened.append((list_id, path))
         else:
             whole.add(list_id)
 
+    # (until 30 Dec 2026 a third mapping or comparison of one name shared the second's files)
+    shared = {name for e in entries if e["id"] not in whole for name in _files_of(e)}
     for entry in [e for e in entries if e["id"] in whole]:
         if trash:
-            _trash_entry(entry, transaction)
+            _trash_entry(entry, transaction, shared)
         else:
             for name in _files_of(entry):
-                transaction.discard(library_dir() / name)
+                if name not in shared:
+                    transaction.discard(library_dir() / name)
         entries.remove(entry)
     _save(entries)
+    return shortened
 
 
 # ── The trash ────────────────────────────────────────────────────────────
@@ -2532,23 +2619,28 @@ def _trash_folder(meta, created):
     return folder
 
 
-def _trash_entry(entry, transaction):
+def _trash_entry(entry, transaction, shared=()):
+    """shared: files another item uses too, copied instead of moved."""
     meta = {"id": uuid.uuid4().hex[:12], "deleted": time.time(), "label": entry["name"], "kind": entry["kind"],
             "entry": entry}
     folder = _trash_folder(meta, transaction.created)
+    write_whole(folder / "item.json", json.dumps({**meta, "size": 0}))  # first: whatever stops this halfway, the trash shows it
     size = 0
     for name in _files_of(entry):
         source = library_dir() / name
         if source.exists():
             size += source.stat().st_size
-            transaction.move(source, folder / name)
+            if name in shared:
+                shutil.copyfile(source, folder / name)
+            else:
+                transaction.move(source, folder / name)
     for key, name in ((entry["id"], "history"), (f"{entry['id']}_figure", "figure-history"),
                       (f"{entry['id']}_variants", "variants-history")):
         saved_history = history.directory(key)
         if saved_history.is_dir():
             size += sum(p.stat().st_size for p in saved_history.rglob("*") if p.is_file())
             transaction.move(saved_history, folder / name)
-    (folder / "item.json").write_text(json.dumps({**meta, "size": size}), encoding="utf-8")
+    write_whole(folder / "item.json", json.dumps({**meta, "size": size}))
 
 
 def _trash_members(list_entry, members, created):
@@ -2559,11 +2651,10 @@ def _trash_members(list_entry, members, created):
             "from_list": list_entry["name"], "from_id": list_entry["id"]}
     folder = _trash_folder(meta, created)
     file = f"{safe_name(name)}.gb"
-    (folder / file).write_bytes(b"".join(_record_bytes(m) for m in members))
+    write_whole(folder / file, b"".join(_record_bytes(m) for m in members))
     entry = {"id": meta["id"], "file": file, "kind": meta["kind"], "name": name,
              **({"folder": list_entry["folder"]} if list_entry.get("folder") else {})}
-    (folder / "item.json").write_text(json.dumps({**meta, "entry": entry, "size": (folder / file).stat().st_size}),
-                                      encoding="utf-8")
+    write_whole(folder / "item.json", json.dumps({**meta, "entry": entry, "size": (folder / file).stat().st_size}))
 
 
 def trash_items():
@@ -2674,10 +2765,13 @@ def empty_trash(trash_ids=None):
 
 def _record_bytes(item):
     """A sequence item's GenBank text as bytes (a list member's byte range)."""
-    data = Path(item["path"]).read_bytes()
-    if item["parent"]:
-        start, end, _ = record_index(item["path"])[item["record"]]
-        data = data[start:end]
+    with open(item["path"], "rb") as f:
+        if item["parent"]:
+            start, end, _ = record_index(item["path"])[item["record"]]
+            f.seek(start)
+            data = f.read(end - start)
+        else:
+            data = f.read()
     return data if data.endswith(b"\n") else data + b"\n"
 
 
@@ -2757,7 +2851,7 @@ def group(item_ids, name, remove_source=True, folder=DEFAULT_FOLDER):
     if len(members) < 2:
         raise ValueError("a list needs at least two sequences")
     target = unique_path(library_dir() / f"{safe_name(name)}.gb")
-    target.write_bytes(b"".join(_record_bytes(m) for m in members))
+    write_whole(target, b"".join(_record_bytes(m) for m in members))
     new_id = _register(target, "list", {"name": name.strip() or target.stem})
     move([new_id], destination)
     if remove_source:
@@ -2784,9 +2878,8 @@ def add_to_group(list_id, item_ids):
     data = b"".join(_record_bytes(m) for m in members)
     path = Path(target["path"])
     old = path.read_bytes()
-    staging = path.with_name(path.name + ".saving")
-    staging.write_bytes(old + (b"" if old.endswith(b"\n") else b"\n") + data)
-    replace_file(staging, path)
+    with _saving(list_id, path):
+        write_whole(path, old + (b"" if old.endswith(b"\n") else b"\n") + data)
     remove([it["id"] for it in chosen])
     return len(members)
 
@@ -2810,7 +2903,7 @@ def take_out(item_ids, folder=DEFAULT_FOLDER):
             new.append(m["id"])
             continue
         target = unique_path(library_dir() / f"{safe_name(m['name'])}.gb")
-        target.write_bytes(_record_bytes(m))
+        write_whole(target, _record_bytes(m))
         new.append(_register(target, "sequence", {"name": m["name"], **({"folder": destination} if destination else {})}))
         extracted_records.append(m["id"])
     if extracted_records:
@@ -2878,20 +2971,20 @@ def sort_item(item_id, key, descending=None, reference=None):
         raise ValueError("Distance sorting needs an alignment")
     descending = SORT_KEYS[key] if descending is None else descending
     path = Path(item["path"])
-    staging = path.with_name(path.name + ".saving")
     if item["kind"] == "alignment":
         rows = alignment_rows(item)
         for r in rows:
             r["length"] = len(r["sequence"].replace("-", ""))
         records = read_records(path, "fasta")
         order = _distance_order(rows, reference, descending) if key == "distance" else _order(rows, key, descending)
-        write_fasta([records[i] for i in order], staging)
+        ordered = records_text([records[i] for i in order], "fasta")
     else:
         index, metas = record_index(path), record_meta(path)
         data = path.read_bytes()
         pieces = [data[index[i][0]:index[i][1]] for i in _order(metas, key, descending)]
-        staging.write_bytes(b"".join(p if p.endswith(b"\n") else p + b"\n" for p in pieces))
-    replace_file(staging, path)
+        ordered = b"".join(p if p.endswith(b"\n") else p + b"\n" for p in pieces)
+    with _saving(item["id"], path):
+        write_whole(path, ordered)
     entries = load()
     for e in entries:
         if e["id"] == item["id"]:
@@ -2936,6 +3029,7 @@ def row_source(item, row_name):
     return src.get("item"), src.get("offset", 0), reversed_, src.get("turn", 0)
 
 
+@writes
 def extract_alignment(item, start, end, rows=None):
     """A new alignment from columns start..end (0-based, inclusive) of rows r0..r1."""
     recs = read_records(Path(item["path"]), "fasta")
@@ -3069,12 +3163,10 @@ def reroot_tree(item, outgroup):
     buffer = StringIO()
     Phylo.write(tree, buffer, "newick", format_branch_length="%g", format_confidence="%g")
     previous = path.read_text(encoding="utf-8")
-    staging = path.with_name(path.name + ".saving")
-    staging.write_text(buffer.getvalue(), encoding="utf-8")
     if item.get("id"):
         history.checkpoint(item["id"], path)
     with history.protect(path, [item["id"]] if item.get("id") else []):
-        replace_file(staging, path)
+        write_whole(path, buffer.getvalue())
         if item.get("id"):
             history.checkpoint(item["id"], path)
     return previous  # (the viewer keeps it: Ctrl+Z writes it back, set_tree_text)
@@ -3096,12 +3188,8 @@ def prune_tree(item, tips):
         raise ValueError("A tree keeps at least three tips")
     for tip in targets:
         tree.prune(tip)
-    staging = path.with_name(path.name + ".saving")
-    staging.write_text(formats.newick_text(tree), encoding="utf-8")
-    history.checkpoint(item["id"], path)
-    with history.protect(path, [item["id"]]):
-        replace_file(staging, path)
-        history.checkpoint(item["id"], path)
+    with _saving(item["id"], path):
+        write_whole(path, formats.newick_text(tree))
     return len(targets)
 
 
@@ -3117,12 +3205,8 @@ def set_tree_text(item, text):
         raise ValueError("not a Newick tree")
     path = Path(item["path"])
     previous = path.read_text(encoding="utf-8")
-    staging = path.with_name(path.name + ".saving")
-    staging.write_text(text, encoding="utf-8")
-    history.checkpoint(item["id"], path)
-    with history.protect(path, [item["id"]]):
-        replace_file(staging, path)
-        history.checkpoint(item["id"], path)
+    with _saving(item["id"], path):
+        write_whole(path, text)
     return previous
 
 

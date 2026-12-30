@@ -197,8 +197,9 @@ async function showAlignment(it) {
   const key = `alignment:${it.id}:${it.mtime}`;
   if (!startViewer("alignment", key, [it])) return;
   seqShown.alignment = it;
-  const rows = await api("GET", `/api/alignment/${it.id}`);
+  const { data: rows, headers } = await apiRequest("GET", `/api/alignment/${it.id}`);
   if (seqKey !== key) return;
+  seqShown.revision = headers.get("X-Cladia-Revision");  // what is being edited (saveAlignment)
   seqShown.variantData = it.variants ? await api("GET", `/api/alignment/${it.id}/variants`) : null;
   if (seqKey !== key) return;
   const view = getSeqView();
@@ -865,7 +866,7 @@ async function setEditMode(on) {
 // ── Edit locks: one window edits an item at a time ──────────────────────
 // Editable takes the lock on what is shown (all of a list's sequences); it is
 // kept while Editable or with unsaved changes, renewed every 5 s (the server
-// lets a lock run out after 15 s: a closed or crashed window), and given back
+// lets a lock run out after a while: a closed or crashed window), and given back
 // otherwise or when the window closes.
 let heldLocks = [];  // item ids this window holds
 const lockIds = () => !$("treeview").classList.contains("inactive") && treeShown ? [treeShown.item.id]
@@ -900,6 +901,9 @@ function renewLocks() {
 
 setInterval(() => { if (heldLocks.length) renewLocks(); }, 5000);
 window.addEventListener("pagehide", () => {  // the window closes: its locks go now
+  const figure = figureEditor?.pendingSave;  // (changed less than a moment ago: saved a moment after each change)
+  if (figure) fetch(`/api/figure/${figure.itemId}`, { method: "PUT", keepalive: true, body: JSON.stringify(figure.settings),
+                                                      headers: { "Content-Type": "application/json", "X-Cladia-Window": windowId } });
   navigator.sendBeacon("/api/locks/release", new Blob([JSON.stringify({ window: windowId })], { type: "application/json" }));
 });
 
@@ -1120,35 +1124,59 @@ function noteSaved(it, saved) {
   if (parent && saved.mtime != null) parent.mtime = saved.mtime;  // a list's file changed
 }
 
-const saveShown = () => (seqShown?.alignDoc ? saveAlignment() : seqShown?.mode === "sequences" ? saveRows() : saveSingle());
+let saving = false;
+async function saveShown() {
+  if (saving) return;  // (Ctrl+S again meanwhile)
+  saving = true;
+  try {
+    await (seqShown?.alignDoc ? saveAlignment() : seqShown?.mode === "sequences" ? saveRows() : saveSingle());
+  } catch (e) {
+    toast(e.message === "not saved" ? "Not saved: your changes are still here" : `Save failed: ${e.message}`, true);
+  } finally {
+    saving = false;
+  }
+}
+
+// Sent to be saved. The file changed since it was opened (another window, a job):
+// asks before saving over it.
+async function putOver(url, body, label) {
+  try {
+    return await api("PUT", url, body);
+  } catch (e) {
+    if (e.status !== 412) throw e;
+    if (!confirm(`${label} was changed after you opened it here (in another window, or by a job).\n\n` +
+                 "OK: save your version over it (the other stays in Metadata > Saved versions). Cancel: don't save yet.")) throw new Error("not saved");
+    return api("PUT", url, { ...body, force: true });
+  }
+}
+
+// One document saved; what is typed while it is being saved stays, not saved yet
+async function putDocument(doc, it, extra) {
+  const sent = doc.snapshot();
+  const saved = await putOver(`/api/sequences/${it.id}`, { ...doc.toData(), ...extra }, it.label);
+  doc.markSaved(sent, saved.data);
+  noteSaved(itemById(it.id) || it, saved);  // the list may have been reloaded meanwhile
+}
 
 async function saveSingle() {
   if (!canEdit() || (!seqShown.doc?.dirty && !metadataDirty())) return;
-  const { doc, items: [it] } = seqShown;
-  try {
-    const metadata = metadataDirty() && metadataItem?.id === it.id
-      ? Object.fromEntries(metadataFields.filter((key) => metadataValues()[key] !== (metadataInitial[key] || ""))
-          .map((key) => [key, metadataValues()[key]])) : undefined;
-    const saved = await api("PUT", `/api/sequences/${it.id}`, { ...doc.toData(), metadata, geneticCode: codeChoices[it.id] || seqShown.fileCode });
-    // the saved file's features (with the ids the next save needs)
-    const fresh = await api("GET", `/api/sequences/${it.id}`);
-    doc.features = fresh.features;
-    doc.data = fresh;
-    doc.markSaved();
-    if (metadata) {
-      metadataInitial = { ...metadataInitial, ...metadataValues() };
-      metadataHistory = []; metadataFuture = [];
-    }
-    const now = itemById(it.id) || it;  // the list may have been reloaded meanwhile
-    noteSaved(now, saved);
-    seqShown.items = [now];
+  const shown = seqShown, { doc, items: [it] } = shown;
+  const metadata = metadataDirty() && metadataItem?.id === it.id
+    ? Object.fromEntries(metadataFields.filter((key) => metadataValues()[key] !== (metadataInitial[key] || ""))
+        .map((key) => [key, metadataValues()[key]])) : undefined;
+  await putDocument(doc, it, { metadata, geneticCode: codeChoices[it.id] || shown.fileCode });
+  if (metadata && metadataItem?.id === it.id) {
+    metadataInitial = { ...metadataInitial, ...metadata };
+    if (!metadataDirty()) { metadataHistory = []; metadataFuture = []; }
+  }
+  if (seqShown === shown) {
+    const now = itemById(it.id) || it;
+    shown.items = [now];
     seqKey = `single:${now.id}:${now.mtime}`;  // no reload: undo stays
     shownVersion = versionOf(shownIds);
     refreshSingle();
-    toast("Saved");
-  } catch (e) {
-    toast(`Save failed: ${e.message}`, true);
   }
+  toast("Saved");
 }
 
 // Several sequences: each changed one, one at a time (a list's share a file)
@@ -1158,20 +1186,16 @@ async function saveRows() {
   const changed = shown.docs.map((doc, i) => [doc, shown.items[i]]).filter(([doc]) => doc.dirty);
   if (!changed.length) return;
   try {
-    for (const [doc, it] of changed) {
-      const saved = await api("PUT", `/api/sequences/${it.id}`, { ...doc.toData(), geneticCode: codeChoices[it.id] || docCode(doc) });
-      doc.features = (await api("GET", `/api/sequences/${it.id}`)).features;  // with the ids the next save needs
-      noteSaved(itemById(it.id) || it, saved);  // the list may have been reloaded meanwhile
-      doc.markSaved();
-    }
+    for (const [doc, it] of changed) await putDocument(doc, it, { geneticCode: codeChoices[it.id] || docCode(doc) });
+  } finally {  // (one that failed stays changed; the ones before it are saved)
     shown.items = shown.items.map((it) => itemById(it.id) || it);
-    if (seqShown === shown) seqKey = "sequences:" + shown.items.map((it) => `${it.id}:${it.mtime}`).join(",");  // no reload: undo stays
-    shownVersion = versionOf(shownIds);
-    refreshRows();
-    toast(`Saved ${changed.length} sequence${changed.length === 1 ? "" : "s"}`);
-  } catch (e) {
-    toast(`Save failed: ${e.message}`, true);
+    if (seqShown === shown) {
+      seqKey = "sequences:" + shown.items.map((it) => `${it.id}:${it.mtime}`).join(",");  // no reload: undo stays
+      shownVersion = versionOf(shownIds);
+      refreshRows();
+    }
   }
+  toast(`Saved ${changed.length} sequence${changed.length === 1 ? "" : "s"}`);
 }
 
 // ── Gap editing (an alignment) ──────────────────────────────────────────
@@ -1264,21 +1288,21 @@ async function saveAlignmentRowsAsSequences() {
 
 async function saveAlignment() {
   if (!canEdit() || !seqShown.alignDoc?.dirty) return;
-  const { alignDoc: doc, items: [it] } = seqShown;
-  try {
-    const saved = await api("PUT", `/api/alignment/${it.id}`, { rows: doc.rows() });
-    doc.markSaved();
-    const now = itemById(it.id) || it;  // the list may have been reloaded meanwhile
-    noteSaved(now, saved);
-    seqShown.items = [now];
-    seqShown.alignment = now;
+  const shown = seqShown, { alignDoc: doc, items: [it] } = shown;
+  const version = doc.version;  // gaps moved while it is being saved stay, not saved yet
+  const saved = await putOver(`/api/alignment/${it.id}`, { rows: doc.rows(), revision: shown.revision }, it.label);
+  doc.markSaved(version);
+  shown.revision = saved.revision;
+  const now = itemById(it.id) || it;  // the list may have been reloaded meanwhile
+  noteSaved(now, saved);
+  if (seqShown === shown) {
+    shown.items = [now];
+    shown.alignment = now;
     seqKey = `alignment:${now.id}:${now.mtime}`;  // no reload: undo stays
     shownVersion = versionOf(shownIds);
     renderEditButtons();
-    toast("Saved");
-  } catch (e) {
-    toast(`Save failed: ${e.message}`, true);
   }
+  toast("Saved");
 }
 
 // ── Feature dialog: double-click a feature, or + Feature on a selection ──
@@ -1332,8 +1356,10 @@ function featureDialogDone(form, event) {
       if (i > 0) (notes[line.slice(0, i).trim()] ||= []).push(line.slice(i + 1).trim());
     }
     const base = featureEditing === "new" ? {} : doc.features[featureEditing];
-    const feature = SeqEdit.withParts({ ...base, name: form.name.value.trim(), type: form.type.value.trim(),
-                                        strand: where.strand, notes, partial: where.partial }, where.parts);
+    let name = form.name.value.trim();
+    // the name comes from a qualifier (/gene, /product...): changed there only, it follows
+    if (name === base.name && featureNameOf(base.notes, base.type) === name) name = featureNameOf(notes, form.type.value.trim());
+    const feature = SeqEdit.withPlace({ ...base, name, type: form.type.value.trim(), notes }, where);
     if (featureEditing === "new") doc.addFeature(feature);
     else doc.setFeature(featureEditing, feature);
   }

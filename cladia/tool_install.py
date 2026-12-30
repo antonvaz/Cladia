@@ -122,7 +122,7 @@ def uninstall_engine(engine_id):
 
 def _refuse_if_busy(engine, what):
     kind = engine.get("jobKind", engine["id"])
-    if any(j["kind"] == kind and j["status"] in ("queued", "running") for j in jobs.JOBS.values()):
+    if any(j["kind"] == kind and j["status"] in ("queued", "running") for j in list(jobs.JOBS.values())):
         raise InputError(409, f"{engine['label']} is running a job; it can be {what} when the job ends")
 
 

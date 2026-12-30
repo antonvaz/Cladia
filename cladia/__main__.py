@@ -25,6 +25,7 @@ STARTING = """<!doctype html><html><body style="margin:0; height:100vh; display:
 
 _instance = None  # the mutex handle, kept for the process's life (the OS releases it)
 _legacy_instance = None
+_library_note = None  # the library's list came from its backup: said once the window is up
 CLOSING_WAIT = 15  # s a new Cladia waits for one that is still closing
 
 
@@ -168,7 +169,9 @@ def start_server(port):
     from . import jobs, library, projects, tool_install, tool_install_request
     from .server import app
 
+    global _library_note
     library.ensure_folders()
+    _library_note = library.recover_items()
     tool_install.check_installed(boot=False)  # Cladia's Linux may have gone with an uninstall
     tool_install.retire_plugins()  # plugin packages of older versions: their tools are built in now
     projects.recover_transfers()
@@ -183,6 +186,8 @@ def start_server(port):
         if not thread.is_alive():
             raise RuntimeError(f"Cladia's local server couldn't start (port {port})")
         time.sleep(0.05)
+    if _library_note:
+        print(_library_note)
     print(f"Cladia running at http://127.0.0.1:{port}/  (data folder: {config.DATA_DIR})")
     return thread
 
@@ -294,6 +299,8 @@ def main():
         apply_text_size(window)
         from .request_context import AFTER_SETTINGS
         AFTER_SETTINGS.append(apply_text_size)  # a new text size: every window at once
+        if _library_note:
+            window.create_confirmation_dialog("Library list restored from its backup", _library_note)
 
     # private_mode=False keeps browser storage between runs (view choices, genetic codes).
     # Returns when the window is closed. Then Cladia ends at once: winding down
@@ -302,8 +309,11 @@ def main():
     webview.start(load, (window,), private_mode=False)
     jobs = sys.modules.get("cladia.jobs")  # jobs cancelled on closing: their logs saved first
     until = time.time() + 3
-    while jobs and time.time() < until and any(j["status"] in ("running", "queued") for j in jobs.JOBS.values()):
+    while jobs and time.time() < until and any(j["status"] in ("running", "queued") for j in list(jobs.JOBS.values())):
         time.sleep(0.1)
+    library = sys.modules.get("cladia.library")
+    if library:  # a change being written to the library finishes first (then none can start)
+        library._writing.acquire(timeout=60)
     sys.stdout.flush()
     os._exit(0)
 

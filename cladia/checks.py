@@ -41,7 +41,8 @@ def _parts(feat):
 def feature_bases(data, feat):
     """A feature's bases as transcribed (parts joined, reverse complemented on the - strand)."""
     seq = data["sequence"]
-    joined = "".join(seq[p["start"]:p["end"] + 1] for p in _parts(feat))
+    joined = "".join(str(Seq(bases).reverse_complement()) if p.get("strand") == -1 else bases  # (parts on both strands)
+                     for p in _parts(feat) for bases in [seq[p["start"]:p["end"] + 1]])
     return str(Seq(joined).reverse_complement()) if feat.get("strand") == -1 else joined
 
 

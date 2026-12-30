@@ -11,7 +11,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import logging
-import os
+import threading
 from functools import lru_cache
 from pathlib import Path
 
@@ -192,51 +192,42 @@ class Registry:
         }
 
 
+INSTALLED, LOCKS_FILE, TOOL_SETTINGS = "installed-engines.json", "installed-locks.json", "tool-settings.json"
+_files_lock = threading.RLock()  # a change of these files: read, changed, written
+
+
 def installed_engines():
-    try:
-        data = json.loads((config.APP_DIR / "installed-engines.json").read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return config.read_json(config.APP_DIR / INSTALLED)
 
 
-def _write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    tmp.replace(path)
+def _change_json(name, change, private=False):
+    with _files_lock:
+        path = config.APP_DIR / name
+        data = config.read_json(path, changing=True)
+        change(data)
+        config.write_json(path, data, private)
 
 
 def save_installed_engine(engine_id, choices, lock=None):
     """An optional tool installed (its install choices; lock: its conda lock file's hash)."""
-    installed = installed_engines()
-    installed[engine_id] = list(dict.fromkeys(choices))
-    _write_json(config.APP_DIR / "installed-engines.json", installed)
+    _change_json(INSTALLED, lambda installed: installed.update({engine_id: list(dict.fromkeys(choices))}))
     if lock:
-        _write_json(config.APP_DIR / "installed-locks.json", {**installed_locks(), engine_id: lock})
+        _change_json(LOCKS_FILE, lambda locks: locks.update({engine_id: lock}))
 
 
 def forget_installed_engine(engine_id):
     """An optional tool uninstalled."""
-    _write_json(config.APP_DIR / "installed-engines.json", {k: v for k, v in installed_engines().items() if k != engine_id})
-    _write_json(config.APP_DIR / "installed-locks.json", {k: v for k, v in installed_locks().items() if k != engine_id})
+    for name in (INSTALLED, LOCKS_FILE):
+        _change_json(name, lambda data: data.pop(engine_id, None))
 
 
 def installed_locks():
-    try:
-        data = json.loads((config.APP_DIR / "installed-locks.json").read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    return config.read_json(config.APP_DIR / LOCKS_FILE)
 
 
 def tool_settings(engine_id):
-    try:
-        data = json.loads((config.APP_DIR / "tool-settings.json").read_text(encoding="utf-8"))
-        value = data.get(engine_id, {}) if isinstance(data, dict) else {}
-        return value if isinstance(value, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    value = config.read_json(config.APP_DIR / TOOL_SETTINGS).get(engine_id, {})
+    return value if isinstance(value, dict) else {}
 
 
 def tool_setting(engine_id, key, default=None):
@@ -245,23 +236,14 @@ def tool_setting(engine_id, key, default=None):
 
 
 def save_tool_settings(engine_id, changes):
-    path = config.APP_DIR / "tool-settings.json"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        saved = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(saved, dict): saved = {}
-    except (OSError, ValueError):
-        saved = {}
-    current = saved.get(engine_id, {})
-    if not isinstance(current, dict): current = {}
-    for key, value in changes.items():
-        if value is None: current.pop(key, None)
-        else: current[key] = value
-    saved[engine_id] = current
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(saved, indent=2), encoding="utf-8")
-    if os.name != "nt": tmp.chmod(0o600)
-    tmp.replace(path)
+    def change(saved):
+        current = saved.get(engine_id)
+        current = current if isinstance(current, dict) else {}
+        for key, value in changes.items():
+            if value is None: current.pop(key, None)
+            else: current[key] = value
+        saved[engine_id] = current
+    _change_json(TOOL_SETTINGS, change, private=True)
 
 
 def build_registry(plugin_dir=PLUGIN_DIR, installed=None):

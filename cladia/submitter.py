@@ -58,12 +58,14 @@ def add_from_text(text, fallback_name):
     returns the preset."""
     preset = read_sbt(text)
     base = preset["name"] = preset["name"] or fallback_name
-    taken = {p["name"].lower() for p in presets()}
-    n = 2
-    while preset["name"].lower() in taken:
-        preset["name"] = f"{base} {n}"
-        n += 1
-    config.save_settings({"submitters": presets() + [preset]})
+
+    def add(saved):
+        taken, n = {p["name"].lower() for p in map(clean, saved)}, 2
+        while preset["name"].lower() in taken:
+            preset["name"] = f"{base} {n}"
+            n += 1
+        return [*map(clean, saved), preset]
+    config.change_setting("submitters", add)
     return preset
 
 

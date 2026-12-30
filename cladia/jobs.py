@@ -92,7 +92,7 @@ def submit(kind, title, func, folder=None, cores=None, cleanup=None, resources=N
 
 def _schedule():
     """Starts the waiting jobs that fit (called with _queue_lock held)."""
-    running = [j for j in JOBS.values() if j["status"] == "running"]
+    running = [j for j in list(JOBS.values()) if j["status"] == "running"]
     for entry in list(_queue):
         job = entry[0]
         if job["status"] == "cancelled":  # cancelled while waiting

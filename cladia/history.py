@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .genbank import replace_file
+from .genbank import replace_file, write_whole
 
 MAX_VERSIONS = 20          # versions kept per timeline (the oldest go first)
 MAX_BYTES = 300 * 2 ** 20  # and their compressed size at most, per timeline
@@ -43,14 +43,15 @@ def _manifest(folder):
     path = folder / "index.json"
     if not path.exists():
         return {"versions": [], "current": -1}
-    return json.loads(path.read_text(encoding="utf-8"))
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:  # damaged (a power cut): the item must still open and save, with versions from now on
+        path.replace(folder / "index.damaged.json")
+        return {"versions": [], "current": -1}
 
 
 def _save(folder, data):
-    path = folder / "index.json"
-    tmp = folder / "index.tmp"
-    tmp.write_text(json.dumps(data), encoding="utf-8")
-    replace_file(tmp, path)
+    write_whole(folder / "index.json", json.dumps(data))
 
 
 def _digest(data):
@@ -73,9 +74,7 @@ def checkpoint_bytes(owner, data):
         return
     blob = folder / (digest + ".gz")
     if not blob.exists():
-        tmp = folder / (digest + ".tmp")
-        tmp.write_bytes(gzip.compress(data, compresslevel=LEVEL))
-        replace_file(tmp, blob)
+        write_whole(blob, gzip.compress(data, compresslevel=LEVEL))
     manifest["versions"] = versions[:current + 1] + [{"hash": digest, "time": time.time(), "size": blob.stat().st_size}]
     manifest["current"] = len(manifest["versions"]) - 1
     _prune(folder, manifest)
@@ -92,8 +91,13 @@ def _prune(folder, manifest):
     while manifest["current"] > 0 and (len(versions) > MAX_VERSIONS or size() > MAX_BYTES):
         versions.pop(0)
         manifest["current"] -= 1
+
+
 def _collect(folder):
-    """Only delete obsolete blobs after the index and document are committed."""
+    """Only delete obsolete blobs after the index and document are committed (none while
+    an index was damaged: its versions could still be recovered by hand)."""
+    if (folder / "index.damaged.json").exists():
+        return
     try:
         used = {v["hash"] for v in _manifest(folder)["versions"]}
     except OSError:
@@ -214,16 +218,13 @@ def restore(owner, path, index):
     if _digest(original) != entries[current]["hash"]:
         raise ValueError("The file changed outside its history; reload before restoring")
     saved = data(owner, index)
-    staging = path.with_name(path.name + ".history-saving")
-    staging.write_bytes(saved)
-    replace_file(staging, path)
+    write_whole(path, saved)
     manifest["current"] = index
     try:
         _save(folder, manifest)
     except Exception as exc:
         try:
-            staging.write_bytes(original)
-            replace_file(staging, path)
+            write_whole(path, original)
         except OSError as rollback_error:
             raise OSError(f"Could not save version index ({exc}); file rollback failed: {rollback_error}") from exc
         raise

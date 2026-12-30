@@ -102,6 +102,10 @@ def transfer(reference, target, circular, hits, lengths, limit, existing=(), cod
             continue
         name = feature_name(f.qualifiers, f.type)
         parts = list(f.location.parts)
+        if f.location.strand is None and len(parts) > 1:  # trans-spliced: its parts aren't on one strand here either
+            missed += 1
+            report.append(f"  not copied: {f.type} {name} (it has parts on both strands)")
+            continue
         qids = [f"f{i}p{j}" for j in range(len(parts))]
         total = sum(lengths[q] for q in qids)
         part_places = [places(hits.get(q, []), lengths[q]) for q in qids]

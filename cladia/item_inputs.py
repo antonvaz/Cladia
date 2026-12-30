@@ -1,5 +1,9 @@
 """Item resolution and validation errors independent of HTTP."""
+import os
+from pathlib import Path
+
 from . import library
+from .genbank import write_whole
 
 
 class InputError(ValueError):
@@ -34,3 +38,12 @@ def _sequences(ids, items_by_id=None):
                 seen.add(child["id"])
                 result.append(child)
     return result
+
+
+def write_out(path, data):
+    """An export: text (with the system's line ends) or bytes, written whole or not at all,
+    so a full disk or a file open elsewhere doesn't spoil the one that was there."""
+    try:
+        write_whole(path, data.replace("\n", os.linesep) if isinstance(data, str) else data)
+    except OSError as e:
+        raise InputError(400, f"Couldn't write {Path(path).name}: {e.strerror or e}")

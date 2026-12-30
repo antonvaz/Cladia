@@ -1,5 +1,6 @@
 """Submission validation and sequence export routes."""
 from .sequence_export import _export_text, _original, _submission_records, _template
+from .item_inputs import write_out
 from .request_context import _item
 from . import internal_jobs
 from collections import Counter
@@ -8,6 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 from . import jobs, library, submission
+from .genbank import replace_file
 from .reveal import show as show_in_folder
 
 from fastapi import APIRouter
@@ -34,12 +36,18 @@ def export(req: ExportRequest):
         if not req.path:
             raise HTTPException(400, "BAM export needs a place to save it")
         bam = library.library_dir() / chosen[0]["bam"]
-        shutil.copyfile(bam, req.path)
-        shutil.copyfile(f"{bam}.bai", f"{req.path}.bai")
+        try:
+            shutil.copyfile(bam, f"{req.path}.saving")
+            shutil.copyfile(f"{bam}.bai", f"{req.path}.bai")
+            replace_file(f"{req.path}.saving", req.path)
+        except OSError as e:
+            raise HTTPException(400, f"Couldn't write {Path(req.path).name}: {e.strerror or e}")
+        finally:
+            Path(f"{req.path}.saving").unlink(missing_ok=True)
         return {"path": req.path}
     text = _export_text(chosen, req.format, req.codes)
     if req.path:
-        Path(req.path).write_text(text, encoding="utf-8")
+        write_out(req.path, text)
         return {"path": req.path}
     return {"text": text}
 
@@ -71,10 +79,10 @@ def export_submission(req: SubmissionRequest):
     sbt = _template(req)
     if req.path:
         base = Path(req.path).with_suffix("")
-        Path(f"{base}.tbl").write_text(tbl, encoding="utf-8")
-        Path(f"{base}.fsa").write_text(fsa, encoding="utf-8")
+        write_out(f"{base}.tbl", tbl)
+        write_out(f"{base}.fsa", fsa)
         if sbt:
-            Path(f"{base}.sbt").write_text(sbt, encoding="utf-8")
+            write_out(f"{base}.sbt", sbt)
         return {"path": f"{base}.tbl", "count": len(records), "sbt": bool(sbt), "dropped": dict(dropped)}
     return {"fsa": fsa, "tbl": tbl, "sbt": sbt, "count": len(records), "dropped": dict(dropped)}
 
@@ -91,7 +99,7 @@ def write_back(item_id: str):
         raise HTTPException(400, f"Cladia can't write {path.name}'s format: use Export")
     if not path.parent.is_dir():
         raise HTTPException(400, f"The original's folder is gone: {path.parent}")
-    path.write_text(_export_text([item], original["format"]), encoding="utf-8")
+    write_out(path, _export_text([item], original["format"]))
     return {"path": str(path)}
 
 
@@ -113,5 +121,5 @@ class WriteRequest(BaseModel):
 @router.post("/api/write")
 def write_file(req: WriteRequest):
     """App window: saves text made in the page (a tree drawing as SVG) where the user chose."""
-    Path(req.path).write_text(req.text, encoding="utf-8")
+    write_out(req.path, req.text)
     return {"path": req.path}

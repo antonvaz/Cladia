@@ -54,4 +54,29 @@ moved.insert(0, "AAAAA");
 assert.equal(moved.features[0].start, 5);
 same(moved.features[0].partial, { left: true, right: true });
 
+// ── Rarer locations: parts on both strands, order(), a site between two bases ──
+const at = (text, extra = {}) => SeqEdit.withPlace({ id: "x", name: "x", type: "CDS", notes: {}, ...extra }, SeqEdit.parseLocation(text, 100));
+for (const text of ["join(complement(10..15),40..45)", "order(20..21,30..31)", "30^31"])
+  assert.equal(SeqEdit.locationText(at(text)), text, text);
+const rare = () => new SeqDocument({ sequence: "ACGT".repeat(25), name: "x", circular: true, features:
+  [at("join(complement(10..15),40..45)", { id: "a" }), at("order(20..21,30..31)", { id: "b" }), at("30^31", { id: "c" })] });
+const texts = (d) => ["a", "b", "c"].map((id) => SeqEdit.locationText(d.features.find((f) => f.id === id)));
+const shifted = rare();
+shifted.insert(0, "AAAAA");
+same(texts(shifted), ["join(complement(15..20),45..50)", "order(25..26,35..36)", "35^36"]);
+const flipped = rare();
+flipped.reverseComplement(0, 99);
+flipped.reverseComplement(0, 99);
+same(texts(flipped), texts(rare()));   // turned round twice: as it was
+
+// ── What is typed while a save is on its way stays unsaved ──
+const typing = new SeqDocument(JSON.parse(JSON.stringify(data)));
+typing.insert(0, "A");
+const sent = typing.snapshot();
+typing.insert(0, "C");
+typing.markSaved(sent);
+assert.equal(typing.dirty, true);
+typing.markSaved();
+assert.equal(typing.dirty, false);
+
 console.log("Sequence editing: locations with partial ends, reverse complement and insertion passed.");

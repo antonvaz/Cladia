@@ -221,7 +221,7 @@ def ask_before_closing(window, names, who, main=False):
         return False
     if not main:
         return True
-    active = [j for j in jobs.JOBS.values() if j["status"] in ("running", "queued")]
+    active = [j for j in list(jobs.JOBS.values()) if j["status"] in ("running", "queued")]
     if not active:
         return True
     running = [j for j in active if j["status"] == "running"]
