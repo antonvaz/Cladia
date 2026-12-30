@@ -15,9 +15,12 @@ ENGINE = {
     "id": "macse", "label": "MACSE (codon-aware)", "order": 30,
     "blurb": "Aligns protein-coding DNA codon by codon, allowing for frameshifts and stop codons.",
     "supports": ["align.new"], "optional": True, "lane": "compute", "cores": 1, "jobKind": "macse",
-    "conda": {"version": VERSION, "spec": "macse=2.07"},
+    "conda": {"version": VERSION, "spec": "macse=2.07",
+              "check": ["bash", "-c", "macse -help 2>&1 | head -5"], "answer": f"MACSE V{VERSION}"},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/macse-*"],
                 "estimateBytes": 519_000_000, "note": "Includes a Java runtime."},
+    "citations": [("MACSE", "Ranwez et al. (2018), Molecular Biology and Evolution 35:2582",
+                   "https://doi.org/10.1093/molbev/msy159")],
     "options": [
         {"key": "code", "label": "Genetic code", "type": "choice", "default": 0, "choices": [
             {"value": 0, "label": "As in the sequences"},
@@ -25,25 +28,6 @@ ENGINE = {
         {"key": "protein", "label": "Also save the protein alignment", "type": "bool", "default": True},
     ],
 }
-CITATIONS = [{"tool": "MACSE", "reference": "Ranwez et al. (2018), Molecular Biology and Evolution 35:2582",
-              "url": "https://doi.org/10.1093/molbev/msy159"}]
-
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _version(job, workdir):
-    text = api.run_container(job, api.tools_image(),
-                             api.conda_command(ENGINE, ["bash", "-c", "macse -help 2>&1 | head -5"]), workdir)
-    if f"MACSE V{VERSION}" not in text:
-        raise RuntimeError(f"Expected MACSE {VERSION}; reinstall it in Settings › Tools")
-    api.record_tool(job, "MACSE", VERSION, CITATIONS)
 
 
 def run(job, workdir, operation, items, output, add_to=None, code=0, protein=True):
@@ -61,7 +45,7 @@ def run(job, workdir, operation, items, output, add_to=None, code=0, protein=Tru
         if len(set(codes)) > 1:
             job["log"] += f"The sequences use different genetic codes; using {code}, the most common.\n"
     job["log"] += f"Genetic code {code}\n"
-    _version(job, workdir)
+    api.check_version(job, ENGINE, workdir)
     api.write_fasta(records, workdir / "input.fa")
     api.step(job, 1, detail="MACSE gives no progress; large sets can take a long time")
     args = ["macse", "-prog", "alignSequences", "-seq", "/data/input.fa", "-gc_def", str(code),

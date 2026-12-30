@@ -106,7 +106,7 @@
           <button id="seq-next" class="secondary icon-button" data-icon="next" disabled title="Next match" aria-label="Next match"></button>
           <span id="seq-found" class="muted"></span>
         </span>
-        <span class="group" id="seq-view-group"><span class="group-label">View</span>
+        <span class="group"><span class="group-label">View</span>
           <div class="segmented" id="seq-map" title="Map type">
             <button data-seqmap="circular">Circular</button>
             <button data-seqmap="linear">Linear</button>
@@ -151,18 +151,18 @@
         </span>
       </div>
       <div id="graph-controls" class="groups" hidden>
-        <span class="group" id="graph-mode-group"><span class="group-label">Select</span>
+        <span class="group"><span class="group-label">Select</span>
           <div class="segmented" id="graph-mode" title="Nodes: pick nodes to export or BLAST. Path: build a route through the graph, a node as often as it is used">
             <button type="button" data-gmode="nodes" class="active">Nodes</button>
             <button type="button" data-gmode="path">Path</button>
           </div>
           <label id="graph-gaps-label" class="toggle" hidden title="Let the path jump to a node that isn't joined to the last one (marked red)"><input type="checkbox" id="graph-gaps"> Allow gaps</label>
         </span>
-        <span class="group" id="graph-select-group"><span class="group-label">Selected</span>
+        <span class="group"><span class="group-label">Selected</span>
           <span id="graph-selected" class="muted">nothing</span>
           <button id="graph-export" disabled title="The selected nodes as a new sequence in the library: one each (a list), or joined into one">Save as sequence…</button>
         </span>
-        <span class="group" id="graph-find-group"><span class="group-label">Find</span>
+        <span class="group"><span class="group-label">Find</span>
           <input autocomplete="off" id="graph-find" type="search" placeholder="Node name" title="Nodes whose names contain this; Enter for the next">
           <span id="graph-found" class="muted"></span>
         </span>
@@ -187,7 +187,7 @@
             </div>
           </span>
         </span>
-        <span class="group" id="graph-reference-group"><span class="group-label">Reference</span>
+        <span class="group"><span class="group-label">Reference</span>
           <button id="graph-compare" class="secondary" title="Mark where the nodes match a related genome (BLAST)">Compare…</button>
           <span id="graph-reference" class="muted"></span>
           <button id="graph-reference-clear" class="secondary" hidden title="Take the comparison off this graph (the reference sequence stays in the library)">×</button>
@@ -964,6 +964,7 @@
     <div class="drop-main">Drop files here to import them<small>GFF3 annotations: drop them on a sequence in the list to add them to it</small></div>
   </div>
 
+  <script src="canvas.js"></script>
   <script src="treeview.js"></script>
   <script src="graphview.js"></script>
   <script src="seqview.js"></script>

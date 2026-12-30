@@ -42,10 +42,10 @@ from Bio.SeqFeature import FeatureLocation, SeqFeature
 from Bio.SeqRecord import SeqRecord
 
 from . import config, formats, gff, graph, history, mapping, metatable, sanger, submitter, tracks
+from .files import replace_file, when_free, write_whole
 from .genbank import (circularized, cds_protein, decode, end_overlap, editor_to_record, feature_name, file_format, genetic_code, is_protein,
-                      looks_protein, own_description,
-                      read_records, record_to_editor, records_text, replace_file, sniff, when_free, write_fasta,
-                      write_record, write_whole)
+                      looks_protein, own_description, read_records, record_to_editor, records_text, sniff, write_fasta,
+                      write_record)
 
 TREE_EXT = {".nwk", ".newick", ".tre", ".tree", ".treefile"}
 _scan_cache = {}  # path -> ((mtime, size, file id), (record index, record meta)); avoids re-reading unchanged files
@@ -222,10 +222,8 @@ def _check_name(name, parent, but=None):
 @writes
 def free_folder_name(name, parent=None):
     """name, or "name 2", "name 3"... if `parent` already has a folder of that name."""
-    taken, n, candidate = {f.lower() for f in folders()}, 2, name
-    while _join(parent, candidate).lower() in taken:
-        candidate, n = f"{name} {n}", n + 1
-    return candidate
+    taken = {f.lower() for f in folders()}
+    return _numbered(name, lambda candidate: _join(parent, candidate).lower() in taken)
 
 
 @writes
@@ -361,15 +359,16 @@ def record_index(path):
     return _scan(path)[0]
 
 
-def record_meta(path):
+def record_meta(path, stat=None):
     """Per record: {name, description, organism, accession, length, unit, circular,
-    features, cds, genes} from the header lines (no parsing), for labels and cards."""
-    return _scan(path)[1]
+    features, cds, genes} from the header lines (no parsing), for labels and cards.
+    stat: the file's, when the caller already has it."""
+    return _scan(path, stat)[1]
 
 
-def _scan(path):
+def _scan(path, stat=None):
     path = Path(path)
-    stat = path.stat()
+    stat = stat or path.stat()
     key = (stat.st_mtime, stat.st_size, stat.st_ino)  # st_ino: a rolled-back save can share time and size
     cached = _scan_cache.get(path)
     if cached and cached[0] == key:
@@ -491,67 +490,80 @@ def _splice(path, replacements):
     write_whole(path, b"".join(pieces))
 
 
+# What an item takes from its entry as it is
+ENTRY_FIELDS = (
+    "sources",               # alignments: row name -> where it came from
+    "bam",                   # mappings: the kept BAM file, if any
+    "reads",                 # mappings: the reads sidecar (the reads lane)
+    "reads_mode",            # mappings: whether the viewer shows reads
+    "mode",                  # primers: design or test (two sections in the list)
+    "xmfa",                  # comparisons: progressiveMauve's alignment, kept beside it
+    "figure",                # (until 5 Nov 2026: a figure's settings beside its source; migrated)
+    "source",                # figures: the item they draw (a list's, with source_record)
+    "source_record",
+    "variants",              # alignments: attached VCF
+    "variants_reference",
+    "variants_source_hash",
+    "trace",                 # Sanger reads: their trace (sanger.py), kept beside them
+    "hits",                  # assembly graphs: the last BLAST on their nodes
+    "tracks",                # sequences: bedGraph / WIG data tracks kept beside them
+    "chrom",                 # variants (VCF): the name it gives its reference
+    "sites",                 # variants: how many sites (on that reference)
+    "link_note",             # variants: why it has no reference, or what else the file holds
+    "read_files",            # reads: the FASTQ files beside the report
+    "reads_removed",         # reads: files deleted, the report kept
+    "sorted",                # lists, alignments: the last Sort ({key, descending})
+    "original",              # imports: the file it was copied from ({path, format})
+    "provenance")
+
+
+def _header_fields(meta):
+    """What an item shows of its sequence's header (record_meta)."""
+    return {"description": meta["description"], "organism": meta["organism"], "accession": meta["accession"],
+            "features": meta["features"],  # how many (the Annotate dialog asks about them)
+            "protein": meta["unit"] == "aa",  # (Align hides DNA-only options)
+            "length": meta["length"],  # (the viewer shows as many as fit its budget)
+            "circular": meta["circular"]}  # (the list marks circular sequences)
+
+
+def _stat(path):
+    """A file's stat, or None when it is gone."""
+    try:
+        return path.stat()
+    except OSError:
+        return None
+
+
 def items():
     """Everything in the list. A sequence list also yields one child item per record."""
     result = []
+    folder = library_dir()
     entries = {entry["id"]: entry for entry in load()}
-    groups = {entry["id"] for entry in entries.values() if entry["kind"] == "item_list"
-              and (library_dir() / entry["file"]).is_file()}
+    stats = {entry_id: _stat(folder / entry["file"]) for entry_id, entry in entries.items()}  # each file asked once
+    groups = {entry_id for entry_id, entry in entries.items() if entry["kind"] == "item_list" and stats[entry_id]}
     group_counts = Counter(e.get("group") for e in entries.values())
     for entry in entries.values():
-        path = library_dir() / entry["file"]
-        variants_path = library_dir() / entry["variants"] if entry.get("variants") else None
-        changed = max(path.stat().st_mtime if path.exists() else 0,
-                      variants_path.stat().st_mtime if variants_path and variants_path.exists() else 0)
+        path, stat = folder / entry["file"], stats[entry["id"]]
+        attached = _stat(folder / entry["variants"]) if entry.get("variants") else None
         item = {"id": entry["id"], "kind": entry["kind"], "name": entry["name"], "label": entry["name"],
-                "path": str(path), "record": 0, "parent": None, "missing": not path.exists(),
-                "mtime": changed if path.exists() else None,  # also refresh when an attached VCF changes
-                "sources": entry.get("sources"),  # alignments: row name -> where it came from
-                "bam": entry.get("bam"),          # mappings: the kept BAM file, if any
-                "reads": entry.get("reads"),      # mappings: the reads sidecar (the reads lane)
-                "reads_mode": entry.get("reads_mode"),  # mappings: whether the viewer shows reads
-                "mode": entry.get("mode"),        # primers: design or test (two sections in the list)
-                "xmfa": entry.get("xmfa"),        # comparisons: progressiveMauve's alignment, kept beside it
-                "figure": entry.get("figure"),    # (until 5 Nov 2026: a figure's settings beside its source; migrated)
-                "source": entry.get("source"),    # figures: the item they draw (a list's, with source_record)
-                "source_record": entry.get("source_record"),
-                "variants": entry.get("variants"),  # alignments: attached VCF
-                "variants_reference": entry.get("variants_reference"),
-                "variants_source_hash": entry.get("variants_source_hash"),
-                "trace": entry.get("trace"),      # Sanger reads: their trace (sanger.py), kept beside them
-                "hits": entry.get("hits"),        # assembly graphs: the last BLAST on their nodes
-                "tracks": entry.get("tracks"),    # sequences: bedGraph / WIG data tracks kept beside them
-                "chrom": entry.get("chrom"),      # variants (VCF): the name it gives its reference
-                "sites": entry.get("sites"),      # variants: how many sites (on that reference)
-                "link_note": entry.get("link_note"),  # variants: why it has no reference, or what else the file holds
-                "read_files": entry.get("read_files"),  # reads: the FASTQ files beside the report
-                "reads_removed": entry.get("reads_removed"),  # reads: files deleted, the report kept
-                "folder": _item_location(entries, entry["id"]),
-                "sorted": entry.get("sorted"),    # lists, alignments: the last Sort ({key, descending})
-                "original": entry.get("original"),  # imports: the file it was copied from ({path, format})
-                "provenance": entry.get("provenance")}
-        if entry["kind"] in ("sequence", "list") and not item["missing"]:
-            metas = record_meta(path)
-            if entry["kind"] == "sequence" and metas:
-                item.update(description=metas[0]["description"], organism=metas[0]["organism"],
-                            accession=metas[0]["accession"],
-                            features=metas[0]["features"],  # how many (the Annotate dialog asks about them)
-                            protein=metas[0]["unit"] == "aa",  # (Align hides DNA-only options)
-                            length=metas[0]["length"],  # (the viewer shows as many as fit its budget)
-                            circular=metas[0]["circular"])  # (the list marks circular sequences)
-        if entry["kind"] == "alignment" and not item["missing"]:  # the list's filter also finds its rows
-            item["search"] = "\n".join(f"{m['name']} {m['description']} {m['organism']}" for m in record_meta(path))
+                "path": str(path), "record": 0, "parent": None, "missing": stat is None,
+                # also refresh when an attached VCF changes
+                "mtime": max(s.st_mtime for s in (stat, attached) if s) if stat else None,
+                "folder": _item_location(entries, entry["id"]), **{key: entry.get(key) for key in ENTRY_FIELDS}}
+        metas = record_meta(path, stat) if stat and entry["kind"] in ("sequence", "list", "alignment") else []
+        if entry["kind"] == "sequence" and metas:
+            item.update(_header_fields(metas[0]))
+        if entry["kind"] == "alignment" and stat:  # the list's filter also finds its rows
+            item["search"] = "\n".join(f"{m['name']} {m['description']} {m['organism']}" for m in metas)
         if entry["kind"] == "item_list":
             item["count"] = group_counts[entry["id"]]
-        if entry["kind"] == "list" and not item["missing"]:
+        if entry["kind"] == "list" and stat:
             item["count"] = len(metas)
             item["protein"] = bool(metas) and metas[0]["unit"] == "aa"
             for i, m in enumerate(metas):
                 result.append({**item, "id": f"{entry['id']}-{i}", "kind": "sequence", "name": m["name"],
                                "label": f"{entry['name']} › {m['name']}", "record": i, "parent": entry["id"],
-                               "description": m["description"], "organism": m["organism"], "features": m["features"],
-                               "accession": m["accession"],
-                               "protein": m["unit"] == "aa", "length": m["length"], "circular": m["circular"]})
+                               **_header_fields(m)})
         if entry.get("group") in groups:
             item["group"] = entry["group"]
             if "group_order" in entry:
@@ -587,18 +599,23 @@ def version(found=None):
     keys = ("id", "label", "kind", "parent", "record", "path", "mtime", "count", "description",
             "organism", "folder", "group", "group_order", "missing", "features", "length", "protein", "sorted", "search", "reads_mode", "tracks", "reads_removed")
     for item in found:
-        digest.update("\0".join(str(item.get(key, "")) for key in keys).encode("utf-8", "replace"))
-        digest.update(b"\n")
+        digest.update(repr([item.get(key) for key in keys]).encode("utf-8", "replace"))
     for folder in folders():
         digest.update(("\0" + folder).encode("utf-8", "replace"))
     return digest.hexdigest()
 
 
+def get_items(item_ids):
+    """The items of these ids, from one pass over the list."""
+    by_id = item_map()
+    for item_id in item_ids:
+        if item_id not in by_id:
+            raise KeyError(f"Not in the list: {item_id}")
+    return [by_id[i] for i in item_ids]
+
+
 def get_item(item_id):
-    for item in items():
-        if item["id"] == item_id:
-            return item
-    raise KeyError(f"Not in the list: {item_id}")
+    return get_items([item_id])[0]
 
 
 def children(item, all_items=None):
@@ -616,6 +633,11 @@ def records(item):
     if item["parent"]:
         return [read_one(path, item["record"])]
     return read_records(path, file_format(path))
+
+
+def item_data(item):
+    """The contents of an item kept as JSON (a mapping, a comparison, BLAST results, primers...)."""
+    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
 
 
 # ── Importing ────────────────────────────────────────────────────────────
@@ -676,14 +698,14 @@ def _import_file(path):
     if fmt == "nexus":  # an alignment, trees, or both
         ids = []
         if formats.nexus_has_alignment(text):
-            ids.append(_add_alignment(formats.read_alignment(text, "nexus"), path.stem))
+            ids.append(add_alignment(formats.read_alignment(text, "nexus"), path.stem))
         if re.search(r"begin\s+trees\s*;", text, re.I):
             ids.append(_add_tree(formats.read_trees(text, "nexus"), path.stem + ("_tree" if ids else "")))
         if not ids:
             raise ValueError("a NEXUS file without an alignment (DATA/CHARACTERS) or TREES block")
         return ids
     if fmt in ("phylip", "stockholm"):
-        return _add_alignment(formats.read_alignment(text, fmt), path.stem)
+        return add_alignment(formats.read_alignment(text, fmt), path.stem)
     if fmt == "phyloxml":  # a tree: kept as the Newick it converts to (confidence values as supports)
         try:
             trees = list(Phylo.parse(StringIO(text), "phyloxml"))
@@ -747,9 +769,7 @@ def _import_file(path):
         recs = [r for r in AlignIO.read(StringIO(text), "clustal")]
         for r in recs:
             r.description = ""
-        target = unique_path(library_dir() / f"{safe_name(path.stem)}.fasta")
-        write_fasta(recs, target)
-        return _register(target, "alignment", {"name": path.stem})
+        return add_alignment(recs, path.stem)
     if fmt == "fasta":
         recs = read_records(StringIO(text), "fasta")
         if not recs:
@@ -833,7 +853,8 @@ def _add_blast_tabular(text, name):
 
 
 @writes
-def _add_alignment(records, name):
+def add_alignment(records, name):
+    """Aligned records as a new alignment named `name`."""
     if len(records) < 2:
         raise ValueError("an alignment needs at least two sequences")
     target = unique_path(library_dir() / f"{safe_name(name)}.fasta")
@@ -988,12 +1009,6 @@ def add_output(source, name, kind=None, extra=None):
 
 
 @writes
-def add_alignment(records, name):
-    """Aligned records as a new alignment named `name`."""
-    return _add_alignment(records, name)
-
-
-@writes
 def add_sequence(record, name):
     """A record as a new sequence item named `name` (its record named the same)."""
     record.name = re.sub(r"\s+", "_", name.strip()) or "sequence"
@@ -1139,7 +1154,7 @@ def figures_of(source):
 def figure_data(figure):
     """A figure's file: {of, source, source_record, part, settings}. A saved version
     from before figures were items holds the settings alone; it reads as those."""
-    raw = json.loads(Path(figure["path"]).read_text(encoding="utf-8"))
+    raw = item_data(figure)
     full = isinstance(raw, dict) and "settings" in raw and "of" in raw
     return {"of": raw["of"] if full else None, "source": figure.get("source"),
             "source_record": figure.get("source_record"),
@@ -1153,11 +1168,7 @@ def _write_figure(path, data):
 def _figure_name(source):
     """"<source> figure", then "<source> figure 2"… among the library's figures."""
     taken = {e["name"] for e in load() if e["kind"] == "figure"}
-    base = f"{source['name']} figure"
-    name, n = base, 2
-    while name in taken:
-        name, n = f"{base} {n}", n + 1
-    return name
+    return _numbered(f"{source['name']} figure", taken.__contains__)
 
 
 @writes
@@ -1198,10 +1209,8 @@ def save_figure_settings(figure, settings):
     data["settings"] = settings
     if data["source_record"] is None:
         del data["source_record"]
-    history.checkpoint(figure["id"], path)
-    with history.protect(path, [figure["id"]]):
+    with _saving(figure["id"], path):
         _write_figure(path, data)
-        history.checkpoint(figure["id"], path)
 
 
 @writes
@@ -1245,16 +1254,12 @@ def migrate_sidecar_figures():
         when_free(lambda: path.unlink(missing_ok=True))
 
 
-def comparison_data(item):
-    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
-
-
 @writes
 def extract_block(item, index):
     """One block of a comparison as a new alignment: a row per genome in it, named
     after the genome (_R_ first when its bases are reverse complemented, as MAFFT
     names them), with sources, so the rows get their genomes' features."""
-    data = comparison_data(item)
+    data = item_data(item)
     block = data["blocks"][index]
     xmfa = formats.read_xmfa((library_dir() / item["xmfa"]).read_text(encoding="utf-8"))[block["xmfa"]]
     rows, sources = [], {}
@@ -1412,9 +1417,7 @@ def _vcf_reference(text):
     named = [(it, _names(it)) for it in candidates]
     reasons = []
     for chrom in sorted(counts, key=counts.get, reverse=True):  # the reference with most sites first
-        key = chrom.lower()
-        hits = [it for it, names in named if key in names or key.split(".")[0] in names]
-        for it in hits:
+        for it in (it for it, names in named if _called(chrom, names)):
             seq = str(records(it)[0].seq)
             if chrom in lengths and lengths[chrom] != len(seq):
                 reasons.append(f"{it['label']} is {len(seq):,} bp, the VCF's {chrom} {lengths[chrom]:,}")
@@ -1473,7 +1476,7 @@ def add_reads(manifest, read_files, name):
 
 
 def reads_data(item):
-    data = json.loads(Path(item["path"]).read_text(encoding="utf-8"))
+    data = item_data(item)
     present = [n for n in item.get("read_files") or [] if (library_dir() / n).exists()]
     return {**data, "present": present, "paths": [str(library_dir() / n) for n in present],
             "removed": bool(item.get("reads_removed"))}
@@ -1527,23 +1530,12 @@ def add_tracks(text, target, filename="track"):
     if item_is_protein(target):
         raise ValueError("data tracks are for nucleotide sequences")
     by_chrom, name = tracks.read_tracks(text, Path(filename).stem)
-    if len(by_chrom) == 1:
-        intervals = next(iter(by_chrom.values()))
-    else:
-        names = _names(target)
-        hit = [c for c in by_chrom if c.lower() in names or c.lower().split(".")[0] in names]
-        if len(hit) != 1:
-            raise ValueError(f"the file has values for {len(by_chrom)} sequences ({', '.join(list(by_chrom)[:5])}…) "
-                             f"and none is called {target['name']}")
-        intervals = by_chrom[hit[0]]
-    track = {"name": name, "file": Path(filename).name, **tracks.fit(intervals, item_meta(target)["length"])}
+    intervals = _only_one_for(target, by_chrom, "values for ")
     every = data_tracks(target)
-    taken = {t["name"] for t in every}
-    base, n = track["name"], 2
-    while track["name"] in taken:
-        track["name"], n = f"{base} {n}", n + 1
+    name = _numbered(name, {t["name"] for t in every}.__contains__)
+    track = {"name": name, "file": Path(filename).name, **tracks.fit(intervals, item_meta(target)["length"])}
     _save_tracks(target, every + [track])
-    return [track["name"]]
+    return [name]
 
 
 @writes
@@ -1557,10 +1549,6 @@ def remove_track(item, name):
 def graph_hits(item):
     path = library_dir() / item["hits"] if item.get("hits") else None
     return json.loads(path.read_text(encoding="utf-8")) if path and path.exists() else None
-
-
-def blast_data(item):
-    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
 
 
 @writes
@@ -1588,16 +1576,12 @@ def fix_primer_modes():
         _save(entries)
 
 
-def primers_data(item):
-    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
-
-
 @writes
 def add_primer_sequences(item, rows):
     """Each ticked pair as a list of its two primers (forward, reverse), beside it.
 
     rows: 0-based indices into the item's pairs. Returns the new items."""
-    data = primers_data(item)
+    data = item_data(item)
     pairs = data.get("pairs") or []
     label = (data.get("template") or {}).get("label") or item["name"]
     made = []
@@ -1677,22 +1661,22 @@ def info(item):
         tree = Phylo.read(StringIO(Path(item["path"]).read_text(encoding="utf-8")), "newick")
         return {"kind": kind, "tips": tree.count_terminals()}
     if kind == "mapping":
-        data = mapping_data(item)
+        data = item_data(item)
         return {"kind": kind, "reference": data["reference"]["name"], **{k: data["summary"][k] for k in
                 ("reads", "mapped_percent", "mean_depth", "covered_percent", "difference_count")}}
     if kind == "comparison":
-        data = comparison_data(item)
+        data = item_data(item)
         return {"kind": kind, "genomes": [g["name"] for g in data["genomes"]], "blocks": len(data["blocks"])}
     if kind == "graph":
         return {"kind": kind, **graph.summary(graph_data(item))}
     if kind == "blast":
-        data = blast_data(item)
+        data = item_data(item)
         top = data["hits"][0] if data["hits"] else {}
         return {"kind": kind, "query": data["query"]["name"], "program": data["program"], "database": data["database"],
                 "date": data["date"], "hits": len(data["hits"]), "top": top.get("title", ""),
                 "top_identity": top.get("identity")}
     if kind == "primers":
-        data = primers_data(item)
+        data = item_data(item)
         params = data.get("parameters") or {}
         if data.get("mode") == "design":
             return {"kind": kind, "mode": "design", "template": (data.get("template") or {}).get("label", ""),
@@ -1719,7 +1703,7 @@ def _facts_of(item):
     if kind == "variants":
         return {"sites": item.get("sites")}
     if kind == "reads":
-        data = json.loads(Path(item["path"]).read_text(encoding="utf-8"))
+        data = item_data(item)
         stats = data.get("stats") or []
         return {"reads": sum(s["reads"] for s in stats), "bases": sum(s["bases"] for s in stats),
                 "paired": bool(data.get("paired")), "long": bool(data.get("long"))}
@@ -1751,14 +1735,10 @@ def row_facts(found=None):
     return result
 
 
-def mapping_data(item):
-    return json.loads(Path(item["path"]).read_text(encoding="utf-8"))
-
-
 def consensus_record(item):
     """A mapping's consensus as a record, with the reference's features moved onto
     it (and the reference's metadata, if it is still in the list)."""
-    data = mapping_data(item)
+    data = item_data(item)
     per_position = data["consensus_ref"]
     insertions = {int(k): v for k, v in data["insertions"].items()}
     seq, where = mapping.consensus_sequence(per_position, insertions)
@@ -1800,7 +1780,7 @@ def duplicate(item):
     if item["kind"] == "mapping":
         bam = library_dir() / item["bam"] if item.get("bam") else None
         reads = library_dir() / item["reads"] if item.get("reads") else None
-        return same_folder(add_mapping(mapping_data(item), name, bam, reads), item)
+        return same_folder(add_mapping(item_data(item), name, bam, reads), item)
     source = Path(item["path"])
     target = unique_path(library_dir() / f"{safe_name(name)}{''.join(source.suffixes[-2:]) if item['kind'] == 'comparison' else source.suffix.lower()}")
     shutil.copyfile(source, target)
@@ -1856,6 +1836,21 @@ def _names(item):
     return names | {n.split(".")[0] for n in names}  # accessions with or without the version
 
 
+def _called(name, names):
+    """Whether a file's name for a sequence is one of its names (_names)."""
+    return name.lower() in names or name.lower().split(".")[0] in names
+
+
+def _only_one_for(target, by_name, what):
+    """What a file holds for `target`: its only entry, or the one naming the sequence."""
+    names = _names(target)
+    hit = list(by_name) if len(by_name) == 1 else [name for name in by_name if _called(name, names)]
+    if len(hit) != 1:
+        raise ValueError(f"the file has {what}{len(by_name)} sequences ({', '.join(list(by_name)[:5])}…) "
+                         f"and none is called {target['name']}")
+    return by_name[hit[0]]
+
+
 def import_annotations(text, target=None):
     """Annotations from GFF3 text: onto `target` (a sequence item: the file's only
     seqid, or the one naming it), or else each seqid onto the sequence in the list
@@ -1864,23 +1859,13 @@ def import_annotations(text, target=None):
     if not features:
         raise ValueError("no features in this GFF3 file")
     if target:
-        if len(features) == 1:
-            pairs = [(target, next(iter(features.values())))]
-        else:
-            names = _names(target)
-            hit = [s for s in features if s.lower() in names or s.lower().split(".")[0] in names]
-            if len(hit) != 1:
-                raise ValueError(f"the file has {len(features)} sequences ({', '.join(list(features)[:5])}…) "
-                                 f"and none is called {target['name']}")
-            pairs = [(target, features[hit[0]])]
-        errors = []
+        pairs, errors = [(target, _only_one_for(target, features, ""))], []
     else:
         sequences = [it for it in items() if it["kind"] == "sequence" and not it["missing"]]
         named = [(it, _names(it)) for it in sequences]
         pairs, errors = [], []
         for seqid, feats in features.items():
-            key = seqid.lower()
-            hit = [it for it, names in named if key in names or key.split(".")[0] in names]
+            hit = [it for it, names in named if _called(seqid, names)]
             if len(hit) == 1:
                 pairs.append((hit[0], feats))
             else:
@@ -1916,7 +1901,7 @@ def remove_annotations(item_ids):
     """Every feature but the source taken off these sequences (a list: all of its
     sequences, in one rewrite of its file). Returns how many features went."""
     gone = 0
-    for item in [get_item(i) for i in item_ids]:
+    for item in get_items(item_ids):
         members = children(item)
         new = {}
         for m in members:
@@ -1935,7 +1920,7 @@ def circularize(item_ids, min_overlap=30):
     (saved in place, versions kept). Returns {done: [{label, trimmed, dropped}], circular,
     none}: sequences changed, already circular, and without such an overlap."""
     done, circular, none = [], 0, 0
-    for item in [get_item(i) for i in item_ids]:
+    for item in get_items(item_ids):
         members, changed = children(item), {}
         for m in members:
             record = records(m)[0]
@@ -2209,7 +2194,7 @@ def _keys(text):
 def _members(item_ids):
     """The sequence items the ids stand for (a list: its sequences)."""
     out = []
-    for item in [get_item(i) for i in item_ids]:
+    for item in get_items(item_ids):
         out += [m for m in children(item) if m["kind"] == "sequence"]
     return list({m["id"]: m for m in out}.values())
 
@@ -2266,7 +2251,7 @@ def import_table_metadata(item_ids, rows, name_col, mapping, clear_empty=False, 
     if apply and ambiguous:
         raise ValueError("Ambiguous table matches: " + ", ".join(ambiguous[:5]) + "; make the names unique before importing")
     lists, singles = {}, []  # plan all edits before writing any of them
-    for number, (m, hit) in enumerate(matched):
+    for m, hit in matched:
         row = rows[hit]
         wanted = {f: row[c] for f, c in mapping.items() if row[c] or clear_empty}
         record = records(m)[0]
@@ -2401,12 +2386,8 @@ def save_alignment(item, rows):
     records = _alignment_records_for_rows(item, rows)
     for record, row in zip(records, rows):
         record.seq = Seq(row["sequence"])
-    if item.get("id"):
-        history.checkpoint(item["id"], path)
-    with history.protect(path, [item["id"]] if item.get("id") else []):
+    with _saving(item["id"], path):
         write_whole(path, records_text(records, "fasta"))
-        if item.get("id"):
-            history.checkpoint(item["id"], path)
 
 
 FILE_FIELDS = ("file", "bam", "xmfa", "figure", "variants", "trace", "reads", "hits", "tracks")
@@ -2473,7 +2454,7 @@ def check_integrity():
     entries = load()
     referenced, issues = set(), []
     for entry in entries:
-        item_id, name, kind = entry.get("id"), entry.get("name", "(unnamed)"), entry.get("kind")
+        item_id, name = entry.get("id"), entry.get("name", "(unnamed)")
         for filename in _files_of(entry):
             if not isinstance(filename, str) or Path(filename).name != filename:
                 issues.append({"item": item_id, "name": name, "file": str(filename), "problem": "Invalid library filename"})
@@ -2619,6 +2600,12 @@ def _trash_folder(meta, created):
     return folder
 
 
+def _histories(item_id):
+    """Where an item's saved versions are, by their folder's name in the trash."""
+    return {"history": history.directory(item_id), "figure-history": history.directory(f"{item_id}_figure"),
+            "variants-history": history.directory(f"{item_id}_variants")}
+
+
 def _trash_entry(entry, transaction, shared=()):
     """shared: files another item uses too, copied instead of moved."""
     meta = {"id": uuid.uuid4().hex[:12], "deleted": time.time(), "label": entry["name"], "kind": entry["kind"],
@@ -2634,9 +2621,7 @@ def _trash_entry(entry, transaction, shared=()):
                 shutil.copyfile(source, folder / name)
             else:
                 transaction.move(source, folder / name)
-    for key, name in ((entry["id"], "history"), (f"{entry['id']}_figure", "figure-history"),
-                      (f"{entry['id']}_variants", "variants-history")):
-        saved_history = history.directory(key)
+    for name, saved_history in _histories(entry["id"]).items():
         if saved_history.is_dir():
             size += sum(p.stat().st_size for p in saved_history.rglob("*") if p.is_file())
             transaction.move(saved_history, folder / name)
@@ -2701,10 +2686,8 @@ def restore(trash_ids):
             folder = trash_dir() / tid
             meta = json.loads((folder / "item.json").read_text(encoding="utf-8"))
             entry = dict(meta["entry"])
-            if (entry["id"] in used or
-                ((folder / "history").is_dir() and history.directory(entry["id"]).exists()) or
-                ((folder / "figure-history").is_dir() and history.directory(f"{entry['id']}_figure").exists()) or
-                ((folder / "variants-history").is_dir() and history.directory(f"{entry['id']}_variants").exists())):
+            if entry["id"] in used or any((folder / name).is_dir() and place.exists()
+                                          for name, place in _histories(entry["id"]).items()):
                 entry["id"] = uuid.uuid4().hex[:12]
             filemap = {}
             for name in _files_of(entry):
@@ -2721,18 +2704,10 @@ def restore(trash_ids):
                     filemap[name + suffix] = new + suffix
             _remap_files(entry, filemap)
             registered.update(_files_of(entry))
-            if (folder / "history").is_dir():
-                target_history = history.directory(entry["id"])
-                target_history.parent.mkdir(parents=True, exist_ok=True)
-                move(folder / "history", target_history)
-            if (folder / "figure-history").is_dir():
-                target_history = history.directory(f"{entry['id']}_figure")
-                target_history.parent.mkdir(parents=True, exist_ok=True)
-                move(folder / "figure-history", target_history)
-            if (folder / "variants-history").is_dir():
-                target_history = history.directory(f"{entry['id']}_variants")
-                target_history.parent.mkdir(parents=True, exist_ok=True)
-                move(folder / "variants-history", target_history)
+            for name, place in _histories(entry["id"]).items():
+                if (folder / name).is_dir():
+                    place.parent.mkdir(parents=True, exist_ok=True)
+                    move(folder / name, place)
             used.add(entry["id"])
             entries.append(entry)
             restored.append(entry["id"])
@@ -2832,6 +2807,12 @@ def group_items(chosen, name="", folder=DEFAULT_FOLDER, target=None, *, allow_si
     return group_id, len(members)
 
 
+def _records_of(chosen):
+    """The sequence items in these sequences and lists, each once."""
+    every = items()
+    return list({(child["path"], child["record"]): child for it in chosen for child in children(it, every)}.values())
+
+
 @writes
 def group(item_ids, name, remove_source=True, folder=DEFAULT_FOLDER):
     """Sequences (and lists: all their sequences) moved into one new sequence list,
@@ -2843,11 +2824,7 @@ def group(item_ids, name, remove_source=True, folder=DEFAULT_FOLDER):
         return group_items(chosen, name, folder)[0]
     _no_reads(chosen)
     destination = result_folder(chosen, folder)
-    members = []
-    for it in chosen:
-        for child in children(it):
-            if (child["path"], child["record"]) not in [(m["path"], m["record"]) for m in members]:
-                members.append(child)
+    members = _records_of(chosen)
     if len(members) < 2:
         raise ValueError("a list needs at least two sequences")
     target = unique_path(library_dir() / f"{safe_name(name)}.gb")
@@ -2864,15 +2841,11 @@ def add_to_group(list_id, item_ids):
     """Sequences (and lists: their sequences) moved into an existing list, at its
     end; ones already in it are left out. Returns how many went in."""
     target = get_item(list_id)
-    chosen = [it for it in (get_item(i) for i in item_ids) if it["id"] != list_id and it["parent"] != list_id]
+    chosen = [it for it in get_items(item_ids) if it["id"] != list_id and it["parent"] != list_id]
     if any(it["kind"] not in ("sequence", "list") for it in chosen):
         raise ValueError("only sequences and sequence lists can go into a list")
     _no_reads(chosen)
-    members = []
-    for it in chosen:
-        for child in children(it):
-            if (child["path"], child["record"]) not in [(m["path"], m["record"]) for m in members]:
-                members.append(child)
+    members = _records_of(chosen)
     if not members:
         return 0
     data = b"".join(_record_bytes(m) for m in members)
@@ -3163,12 +3136,8 @@ def reroot_tree(item, outgroup):
     buffer = StringIO()
     Phylo.write(tree, buffer, "newick", format_branch_length="%g", format_confidence="%g")
     previous = path.read_text(encoding="utf-8")
-    if item.get("id"):
-        history.checkpoint(item["id"], path)
-    with history.protect(path, [item["id"]] if item.get("id") else []):
+    with _saving(item["id"], path):
         write_whole(path, buffer.getvalue())
-        if item.get("id"):
-            history.checkpoint(item["id"], path)
     return previous  # (the viewer keeps it: Ctrl+Z writes it back, set_tree_text)
 
 
@@ -3273,6 +3242,11 @@ def _proteins(item, code):
 
 
 # ── Names ────────────────────────────────────────────────────────────────
+
+def _numbered(name, taken):
+    """name, or "name 2", "name 3"...: the first that isn't taken (a function saying so)."""
+    return next(c for n in count(1) if not taken(c := name if n == 1 else f"{name} {n}"))
+
 
 def unique_path(path):
     """path, or path with _2, _3... appended to the stem if it already exists."""

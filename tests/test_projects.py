@@ -3,22 +3,13 @@ import hashlib
 import io
 import json
 import stat
+import threading
 import zipfile
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
 from cladia import config, history, library, projects
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-    from cladia.server import app
-    return TestClient(app)
 
 
 def sequence(client, name="sample"):
@@ -401,55 +392,47 @@ def test_recovery_preserves_modified_or_registered_files(client, tmp_path):
     assert projects.recover_transfers()["issues"] and orphan.read_bytes() == b"modified by somebody else"
 
 
-def test_export_copy_does_not_block_writes_and_rejects_changed_snapshot(client, tmp_path, monkeypatch):
-    import threading
-    sequence(client)
-    entered, release = threading.Event(), threading.Event()
-    original, errors = projects._copy, []
+def _while_paused(monkeypatch, name, run, action):
+    """Runs run() in a thread and action() while projects.<name> is held up in it: the action
+    completes, so it isn't waiting for a lock. Returns run's result and error."""
+    entered, release, done = threading.Event(), threading.Event(), {}
+    original = getattr(projects, name)
+
     def paused(*args, **kwargs):
         entered.set()
         assert release.wait(5)
         return original(*args, **kwargs)
-    monkeypatch.setattr(projects, "_copy", paused)
-    def run():
-        try: projects.export_zip(tmp_path / "snapshot.zip")
-        except Exception as exc: errors.append(str(exc))
-    thread = threading.Thread(target=run)
+
+    def target():
+        try:
+            done["result"] = run()
+        except Exception as exc:
+            done["error"] = str(exc)
+    monkeypatch.setattr(projects, name, paused)
+    thread = threading.Thread(target=target)
     thread.start()
     try:
         assert entered.wait(5)
-        # This completes while copying is deliberately paused; it cannot wait
-        # for an export-wide write lock.
-        library.add_folder("New folder")
+        action()
     finally:
         release.set()
         thread.join(5)
-    assert errors and "changed during export" in errors[0]
+    return done.get("result"), done.get("error")
+
+
+def test_export_copy_does_not_block_writes_and_rejects_changed_snapshot(client, tmp_path, monkeypatch):
+    sequence(client)
+    _, error = _while_paused(monkeypatch, "_copy", lambda: projects.export_zip(tmp_path / "snapshot.zip"),
+                             lambda: library.add_folder("New folder"))
+    assert "changed during export" in error
     assert "New folder" in library.folders()
 
 
 def test_import_validation_does_not_block_writes_and_merges_current_folders(client, tmp_path, monkeypatch):
-    import threading
     sequence(client)
     path = tmp_path / "snapshot.zip"
     path.write_bytes(archive_bytes(client))
-    entered, release = threading.Event(), threading.Event()
-    original, errors, results = projects.validate_zip, [], []
-    def paused(*args, **kwargs):
-        entered.set()
-        assert release.wait(5)
-        return original(*args, **kwargs)
-    monkeypatch.setattr(projects, "validate_zip", paused)
-    def run():
-        try: results.append(projects.import_zip(path, "Shared"))
-        except Exception as exc: errors.append(str(exc))
-    thread = threading.Thread(target=run)
-    thread.start()
-    try:
-        assert entered.wait(5)
-        library.add_folder("Shared")
-    finally:
-        release.set()
-        thread.join(5)
-    assert not errors and results[0]["folder"] == "Shared 2"
+    result, error = _while_paused(monkeypatch, "validate_zip", lambda: projects.import_zip(path, "Shared"),
+                                  lambda: library.add_folder("Shared"))
+    assert not error and result["folder"] == "Shared 2"
     assert {"Shared", "Shared 2"} <= set(library.folders())

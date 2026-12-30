@@ -19,7 +19,7 @@ os.environ["CLADIA_DATA"] = str(scratch / "data")
 (scratch / "data/library").mkdir(parents=True)
 (scratch / "data/.cladia").mkdir(parents=True)
 from Bio import SeqIO
-from cladia import bam_import, blastdb, config, execution, library, linux, mapping, projects
+from cladia import bam_import, blastdb, execution, library, linux, mapping, projects
 from cladia.tool_plugins import fasttree, iqtree, local_blast, mafft, mauve, minimap2, primer3, reference_annotation
 from make_long_reads import simulate
 
@@ -125,7 +125,7 @@ def map_reads():
     j, work = job("minimap2")
     minimap2.run_mapping(j, work, reference=reference, groups=mapping.read_groups([reads], "hifi"), output="mapeo Á",
                          read_type="hifi", save_bam=True)
-    assert mapping and library.mapping_data(made(j))["summary"]["covered_percent"] > 99
+    assert mapping and library.item_data(made(j))["summary"]["covered_percent"] > 99
 
 
 def bam(name):
@@ -142,7 +142,7 @@ def bam(name):
         pairs, unmatched = bam_import.match(refs)
     j, work = job(f"bam{len(failed)}{ord(name[-1])}")
     bam_import.bam_job(j, work, str(sam), "sam", sorted_, [(it["id"], ref) for it, ref in pairs], unmatched)
-    assert library.mapping_data(made(j))["summary"]["covered_percent"] > 95
+    assert library.item_data(made(j))["summary"]["covered_percent"] > 95
 
 
 def project():

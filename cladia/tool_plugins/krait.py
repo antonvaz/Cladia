@@ -7,9 +7,7 @@ locks/krait-1.5.0.lock). Results become repeat_region features.
 """
 from cladia import engine_api as api
 
-PYTRF_VERSION = "1.5.0"
-CITATIONS = [{"tool": "pytrf", "reference": "Du et al. (2025), BMC Bioinformatics 26:151",
-              "url": "https://doi.org/10.1186/s12859-025-06168-3"}]
+VERSION = "1.5.0"
 METHODS = {"perfect": "Perfect SSRs", "compound": "Compound SSRs",
            "imperfect": "Imperfect SSRs", "generic": "Generic tandem repeats"}
 
@@ -24,10 +22,13 @@ ENGINE = {
     "id": "krait", "label": "Krait repeat finder", "order": 10,
     "blurb": "Find perfect, compound, imperfect, or generic tandem repeats with pytrf.",
     "supports": ["variants.microsatellites"], "optional": True,
-    "conda": {"version": PYTRF_VERSION, "spec": "pytrf=1.5.0 pyfastx=2.3.1"},
+    "conda": {"version": VERSION, "spec": "pytrf=1.5.0 pyfastx=2.3.1",
+              "check": ["pytrf", "--version"], "answer": f"pytrf {VERSION}"},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/krait-*"],
                 "estimateBytes": 170_000_000},
     "lane": "compute", "cores": 1, "jobKind": "krait",
+    "citations": [("pytrf", "Du et al. (2025), BMC Bioinformatics 26:151",
+                   "https://doi.org/10.1186/s12859-025-06168-3")],
     "options": [
         {"key": "method", "label": "Repeat search", "type": "choice", "default": "perfect",
          "choices": [{"value": key, "label": value} for key, value in METHODS.items()]},
@@ -54,26 +55,6 @@ ENGINE = {
     ],
 }
 
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _check_version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _cli(job, workdir, args):
-    """pytrf's command line in its environment (files under /data, the job folder)."""
-    return api.run_container(job, api.tools_image(), api.conda_command(ENGINE, ["pytrf", *map(str, args)]), workdir).strip()
-
-
-def _check_version(job, workdir):
-    observed = _cli(job, workdir, ["--version"])
-    if observed != f"pytrf {PYTRF_VERSION}":
-        raise RuntimeError(f"Expected pytrf {PYTRF_VERSION}, got {observed!r}; reinstall it in Settings › Tools")
-    return observed
 
 def _validate(method, parameters):
     if method not in METHODS:
@@ -147,7 +128,7 @@ def _features(rows, method):
         name = (f"Compound SSR ({repeats} parts)" if method == "compound" else
                 f"{METHODS[method]} ({motif}) x {repeats}")
         notes = {"label": [name], "rpt_type": ["tandem"],
-                 "inference": [f"program:pytrf:{PYTRF_VERSION}"], "krait_method": [method],
+                 "inference": [f"program:pytrf:{VERSION}"], "krait_method": [method],
                  "note": [f"{METHODS[method]}: {row['length']} bp; {repeats} repeat(s)"]}
         if method != "compound":
             notes["rpt_unit_seq"] = [motif]
@@ -184,8 +165,7 @@ def run(job, workdir, operation, items, output, into=None, apply=False, busy=Non
     _validate(method, params)
     if type(replace) is not bool:
         raise ValueError("Invalid replace setting")
-    _check_version(job, workdir)
-    api.record_tool(job, "pytrf", PYTRF_VERSION, CITATIONS)
+    api.check_version(job, ENGINE, workdir)
     api.steps(job, f"Searching {METHODS[method]}", "Saving repeat annotations")
     results = []
     for index, item in enumerate(items):
@@ -198,7 +178,7 @@ def run(job, workdir, operation, items, output, into=None, apply=False, busy=Non
         fasta, table = workdir / f"input{index}.fa", workdir / f"repeats{index}.tsv"  # (/data/... in Linux)
         fasta.write_text(f">target\n{sequence}\n", encoding="ascii")
         api.step(job, 0, index / len(items), f"Searching {item['label']} ({index + 1} of {len(items)})")
-        _cli(job, workdir, _command(method, params, f"/data/{fasta.name}", f"/data/{table.name}"))
+        api.conda_run(job, ENGINE, ["pytrf", *map(str, _command(method, params, f"/data/{fasta.name}", f"/data/{table.name}"))], workdir)
         rows = _rows(table, method, len(sequence))
         if method == "compound":
             rows = _compound(rows, max_distance)

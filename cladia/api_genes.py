@@ -3,7 +3,8 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from . import enzymes, genes, library
-from .request_context import IdsRequest, ResultDestination, _item, _record_created, _result_folder
+from .item_inputs import _item, result_folder
+from .request_context import IdsRequest, ResultDestination, _record_created
 
 router = APIRouter()
 
@@ -47,7 +48,7 @@ def list_genes(req: IdsRequest):
 
 def _publish(req, items, make):
     """Runs `make` and puts what it added ([{id, ...}]) in the folder, as one undo step."""
-    folder = _result_folder(req, items)  # (refuses an ambiguous one before anything is made)
+    folder = result_folder(req, items)  # (refuses an ambiguous one before anything is made)
     try:
         with library._writing:
             made = make()

@@ -42,7 +42,7 @@ BOOTSTRAP = {"tool": "Bootstrap", "reference": "Felsenstein (1985), Evolution 39
 
 
 def run(job, workdir, operation, items, output, add_to=None, method="nj", distance="auto", bootstrap=100,
-        outgroup="", program=None):
+        outgroup=""):
     if operation != "tree.build" or len(items) != 1:
         raise ValueError("A distance tree is built from one alignment")
     records, renamed = api.tree_rows(items[0])

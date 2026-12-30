@@ -12,12 +12,17 @@ Tools launch through `POST /api/tool-registry/run`. Specialized APIs remain for
 submission validation, graph comparison, read pairing and database management.
 
 Every engine ships with Cladia; there are no separately installed plugins. An
-**optional** engine (`ENGINE["optional"]`, with `install` and `uninstall`
-functions and optionally `installChoices`) has its tool downloaded only when the
-user installs it. Most declare `ENGINE["conda"] = {"version", "spec"}` and a lock
-file `cladia/tool_plugins/locks/<id>-<version>.lock` (made with
-`scripts/make_conda_lock.py`); `install` calls `api.conda_install(job, workdir,
-ENGINE)` and the runner wraps its programs in `api.conda_command(ENGINE, [...])`.
+**optional** engine (`ENGINE["optional"]`) has its tool downloaded only when the
+user installs it. Most declare `ENGINE["conda"] = {"version", "spec", "check",
+"answer"}` and a lock file `cladia/tool_plugins/locks/<id>-<version>.lock` (made with
+`scripts/make_conda_lock.py`). `check` is the command that prints the tool's version
+and `answer` a text its output must contain. That is all an ordinary tool needs:
+installing it and removing it are the registry's. An engine with more to set up
+(GetOrganelle's databases) has its own `install(job, workdir, choices)` and
+`uninstall(job, workdir)`, and optionally `installChoices`. The runner calls
+`api.check_version(job, ENGINE, workdir)`, which also records the version and
+`ENGINE["citations"]` in the job, and runs its programs with `api.conda_run(job, ENGINE,
+[...], workdir)`, or `api.conda_command(ENGINE, [...])` within `api.tool_watched`.
 See [optional tools from bioconda](PLAN_BIOCONDA_TOOLS.md) and
 `cladia/conda.py`. Clustal Omega, GetOrganelle and Krait are examples.
 
@@ -30,7 +35,7 @@ Pin the image by digest; changing `version` unpacks it again. An engine may
 also declare `ENGINE["citations"]` as `[tool, reference, url]` entries for its
 job logs.
 
-An optional engine It appears in the Settings → Tools list, grouped by core category (`GET /api/tool-engines`),
+An optional engine appears in the Settings → Tools list, grouped by core category (`GET /api/tool-engines`),
 but its operation/engine is omitted from dialogs until an installation job succeeds.
 `POST /api/tool-engines/install` queues selected engines and choices on the
 download lane, and records completed installs in `.cladia/installed-engines.json`
@@ -95,7 +100,7 @@ operation, validated inputs, options and job context. The core generates the
 engine selector and controls. See `mafft.py` or `getorganelle.py`. Each engine owns its command construction, progress parsers and output
 interpretation. Use the API's progress, container, reader and output functions;
 there are no algorithm-specific job bridges. `run_container` returns stdout
-and raises on failure; `execute_process` returns the lower-level process tuple.
+and raises on failure.
 Register live-log parsers with `watch_log(job, path, reader, offset=0)`; callbacks
 are internal and never serialized. Declare effective option defaults in `run`
 and the option schema so provenance captures the selected method and defaults. If an operation needs per-list or per-query jobs, add a core `prepare`

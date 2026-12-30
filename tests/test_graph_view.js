@@ -11,6 +11,7 @@ const ctx = new Proxy({ measureText: (s) => ({ width: s.length * 6 }), stroke() 
 });
 const canvas = { style: {}, addEventListener() {}, getContext: () => ctx };
 const sandbox = { window: { devicePixelRatio: 1 }, document: { createElement: () => canvas }, ResizeObserver: class { observe() {} } };
+vm.runInNewContext(fs.readFileSync("cladia/static/canvas.js", "utf8"), sandbox);
 vm.runInNewContext(fs.readFileSync("cladia/static/graphview.js", "utf8"), sandbox);
 const view = new sandbox.window.GraphView({ clientWidth: 800, clientHeight: 500, append() {} });
 view.setData({ groups: [{ name: "Group 1", description: "", circular: false, span: 10000,

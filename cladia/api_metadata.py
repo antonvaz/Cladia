@@ -1,5 +1,6 @@
 """Metadata, saved versions and table import routes."""
-from .request_context import MetadataRequest, _free, _item
+from .item_inputs import _item
+from .request_context import MetadataRequest, _free
 import base64
 import uuid
 from fastapi import HTTPException

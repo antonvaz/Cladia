@@ -37,7 +37,7 @@ def _tags(fields):
 
 def _overlap(cigar):
     """Bases two linked nodes share, from the link's CIGAR (55M, 0M or *)."""
-    return sum(int(n) for n, op in re.findall(r"(\d+)([MDN=X])", cigar or ""))
+    return sum(int(n) for n in re.findall(r"(\d+)[MDN=X]", cigar or ""))
 
 
 def read_gfa(text):
@@ -975,7 +975,7 @@ def layout(graph, min_length=0, min_depth=0, only=None, hits=None, to_scale=Fals
     table = _link_table(graph)
     nexts = _nexts(table)
     show = kept(graph, min_depth)
-    groups, hidden = shown_groups(graph, show, min_length)
+    groups, _ = shown_groups(graph, show, min_length)
     show = [n for g in groups for n in g]
     px = node_px
     if to_scale and show:

@@ -32,23 +32,6 @@
   // A length as text: 3 significant digits, no trailing zeros
   const short = (x) => String(Number(x.toPrecision(3)));
 
-  // The keys a wheel event counts with. Smooth-scrolling mice keep sending wheel
-  // events after the wheel was let go; a key released meanwhile must not turn the
-  // rest of that scroll into another action (a zoom into a pan). So within one
-  // continuous scroll (gaps under WHEEL_STREAK ms) released keys still count;
-  // keys pressed take effect at once.
-  const WHEEL_STREAK = 150;
-  let lastWheel = { at: 0, ctrl: false, shift: false };
-  function wheelKeys(e) {
-    const keys = { ctrl: e.ctrlKey, shift: e.shiftKey };
-    if (e.timeStamp - lastWheel.at < WHEEL_STREAK && !keys.ctrl && !keys.shift) {
-      keys.ctrl = lastWheel.ctrl;
-      keys.shift = lastWheel.shift;
-    }
-    lastWheel = { at: e.timeStamp, ...keys };
-    return keys;
-  }
-
   class TreeView {
     constructor(container, options = {}) {
       this.container = container;
@@ -279,15 +262,10 @@
     resize() {
       // A hidden viewer has no usable dimensions. Keep its viewport intact.
       if (!this.container.clientWidth || !this.container.clientHeight) return;
-      const dpr = window.devicePixelRatio || 1;
       const was = this.width && this.nodes ? this.fitXScale() : null;
       this.width = this.container.clientWidth;
       this.height = this.container.clientHeight;
-      this.canvas.width = Math.round(this.width * dpr);
-      this.canvas.height = Math.round(this.height * dpr);
-      this.canvas.style.width = `${this.width}px`;
-      this.canvas.style.height = `${this.height}px`;
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      sizeCanvas(this.canvas, this.width, this.height);
       if (this.nodes && was) {  // the branches keep their stretch relative to the panel
         this.xScale *= this.fitXScale() / was;
         this.spacing = Math.max(this.spacing, this.minSpacing());

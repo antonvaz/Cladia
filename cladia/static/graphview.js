@@ -18,7 +18,7 @@
   const MARGIN = 16;
   const HEAD = 20;       // a group's name and description, above it
   const BETWEEN = 16;    // between groups (twice that beside each other)
-  const LABEL = `10.5px ${"'Segoe UI', system-ui, sans-serif"}`;
+  const LABEL = `10.5px ${FONT}`;
   const MOST = 8;        // the furthest zoom in (at least 3 x the fit, for a graph shown magnified)
   const FILL = 3;        // the most a small graph is magnified to fill the view
   const BAR = 6;
@@ -250,14 +250,9 @@
 
     // ── View ───────────────────────────────────────────────────────────────
     resize() {
-      const dpr = window.devicePixelRatio || 1;
       this.width = this.container.clientWidth;
       this.height = this.container.clientHeight;
-      this.canvas.width = Math.round(this.width * dpr);
-      this.canvas.height = Math.round(this.height * dpr);
-      this.canvas.style.width = `${this.width}px`;
-      this.canvas.style.height = `${this.height}px`;
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      sizeCanvas(this.canvas, this.width, this.height);
       if (this.width_) { this.scale = Math.max(this.scale, this.minScale()); this.clamp(); }
       this.draw();
     }
@@ -1030,7 +1025,6 @@
       this.draw();
       this.options.onPath?.(this);
     },
-    pathRemove(i) { this.path.splice(i); this.draw(); this.options.onPath?.(this); },
 
     // The steps as the server reads them: "id+" / "id-" in the file's orientation
     pathOrients() {

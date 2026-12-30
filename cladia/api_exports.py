@@ -1,7 +1,7 @@
 """Submission validation and sequence export routes."""
 from .sequence_export import _export_text, _original, _submission_records, _template
 from .item_inputs import write_out
-from .request_context import _item
+from .item_inputs import _item
 from . import internal_jobs
 from collections import Counter
 import shutil
@@ -9,7 +9,7 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import BaseModel
 from . import jobs, library, submission
-from .genbank import replace_file
+from .files import replace_file
 from .reveal import show as show_in_folder
 
 from fastapi import APIRouter

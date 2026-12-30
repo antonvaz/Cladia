@@ -64,7 +64,7 @@ def _expire():
 
 @atexit.register
 def _close_transfers():
-    for folder, created in list(_pending.values()) + list(_downloads.values()):
+    for folder, _ in list(_pending.values()) + list(_downloads.values()):
         _discard(folder)
 
 

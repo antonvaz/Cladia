@@ -1,6 +1,7 @@
 """Registry submission, engine settings and job/log routes."""
 from .tool_validation import validate_tool_request
-from .request_context import IdsRequest, LOCKS, ResultDestination, _result_folder
+from .item_inputs import result_folder
+from .request_context import IdsRequest, LOCKS, ResultDestination
 from . import job_progress
 import time
 from pathlib import Path
@@ -122,7 +123,7 @@ def run_registered_tool(req: RegisteredToolRequest):
     output = library.safe_name(req.output) or operation.get("fallbackName", "alignment")
     title = f"{engine['label']}: {operation['label'].lower()}"
     folder_items = [] if operation.get("destination") == "current" else items
-    return jobs.submit(engine.get("jobKind", engine["id"]), title, engine["run"], folder=_result_folder(req, folder_items),
+    return jobs.submit(engine.get("jobKind", engine["id"]), title, engine["run"], folder=result_folder(req, folder_items),
                        resources=(engine["lane"], engine["cores"]),
                        operation=req.operation, items=items, add_to=resolved.get("add_to"), output=output,
                        **options)

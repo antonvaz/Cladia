@@ -4,9 +4,10 @@ settings (the Settings dialog) are in .cladia/settings.json: setting()."""
 import json
 import os
 import threading
-import time
 from copy import deepcopy
 from pathlib import Path
+
+from .files import when_free, write_whole
 
 # Where sequence files live (one folder per PC). An existing SeqLab library is
 # selected until the app has safely renamed it on startup.
@@ -88,23 +89,12 @@ SETTINGS = {
 }
 
 
-def _patiently(action):
-    """A file action, tried again for ~2 s while Windows says another request has the file."""
-    for attempt in range(40):
-        try:
-            return action()
-        except PermissionError:
-            if attempt == 39:
-                raise
-            time.sleep(0.05)
-
-
 def read_json(path, changing=False):
     """A small settings file as a dict ({} when there is none yet). changing: it is about to
     be written with a change, so one that can't be read is an error, not empty, and a
     damaged one is kept beside it."""
     try:
-        data = json.loads(_patiently(lambda: path.read_text(encoding="utf-8")))
+        data = json.loads(when_free(lambda: path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         return {}
     except OSError:
@@ -119,19 +109,9 @@ def read_json(path, changing=False):
 
 
 def write_json(path, data, private=False):
-    """Written whole, on the disk, then swapped in. private: readable by this user only (Linux)."""
+    """A settings file, written whole. private: readable by this user only (Linux)."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = path.with_name(path.name + ".tmp")
-    try:
-        with open(temporary, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=1)
-            f.flush()
-            os.fsync(f.fileno())
-        if private and os.name != "nt":
-            temporary.chmod(0o600)
-        _patiently(lambda: temporary.replace(path))
-    finally:
-        temporary.unlink(missing_ok=True)
+    write_whole(path, json.dumps(data, indent=1), private)
 
 
 def settings(changing=False):

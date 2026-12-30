@@ -5,10 +5,7 @@ import cladia.tool_plugins.primer3 as owner_primer3
 from cladia import config, jobs, library, run_details
 
 
-def test_updated_sequence_keeps_details_after_log_deletion(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
+def test_updated_sequence_keeps_details_after_log_deletion(data_folder):
     ids, errors = library.import_text("source.fa", ">source\nACGTACGT\n")
     assert not errors
     item = library.get_item(ids[0])
@@ -59,16 +56,16 @@ def test_citations_follow_selected_methods_and_actual_iqtree_version():
     assert blast_plus not in dois("mauve", owner_mauve.run_comparison, line_up=False)
     model = "https://doi.org/10.1038/nmeth.4285"
     bootstrap = "https://doi.org/10.1093/molbev/msx281"
-    assert {model, bootstrap} <= dois("tree", owner_iqtree.run_tree, program="iqtree", model="auto", bootstrap=True)
-    assert not {model, bootstrap} & dois("tree", owner_iqtree.run_tree, program="iqtree", model="GTR", bootstrap=False)
-    assert not {model, bootstrap} & dois("tree", owner_iqtree.run_tree, program="fasttree", model="auto", bootstrap=True)
+    assert {model, bootstrap} <= dois("tree", owner_iqtree.run, program="iqtree", model="auto", bootstrap=True)
+    assert not {model, bootstrap} & dois("tree", owner_iqtree.run, program="iqtree", model="GTR", bootstrap=False)
+    assert not {model, bootstrap} & dois("tree", owner_iqtree.run, program="fasttree", model="auto", bootstrap=True)
 
     for number, doi in [("2", "https://doi.org/10.1093/molbev/msaa015"), ("3", "https://doi.org/10.1093/molbev/msag117")]:
-        details = run_details.capture("tree", owner_iqtree.run_tree, {"program": "iqtree"})
+        details = run_details.capture("tree", owner_iqtree.run, {"program": "iqtree"})
         job = {"kind": "tree", "log": f"IQ-TREE multicore version {number}.1.0\n", "_run_details": details}
         run_details.observed_versions(job)
         assert details["citations"][0]["url"] == doi
-    details = run_details.capture("tree", owner_iqtree.run_tree, {"program": "iqtree"})
+    details = run_details.capture("tree", owner_iqtree.run, {"program": "iqtree"})
     run_details.observed_versions({"kind": "tree", "log": "No version reported", "_run_details": details})
     assert all(c["url"] not in {v[2] for v in run_details.IQ_VERSIONS.values()} for c in details["citations"])
 

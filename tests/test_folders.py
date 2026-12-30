@@ -1,15 +1,12 @@
 """Folder mutations reject stale targets and implicit merges before writing."""
 import pytest
 from fastapi.testclient import TestClient
-from cladia import config, library
+from cladia import library
 from cladia.server import app
 
 
 @pytest.fixture
-def folder_library(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / ".cladia")
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    library.ensure_folders()
+def folder_library(data_folder):
     for name in ["Parent", "Other"]:
         library.add_folder(name)
     library.add_folder("Child", "Parent")

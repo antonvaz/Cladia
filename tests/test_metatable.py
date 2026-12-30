@@ -4,9 +4,8 @@ import datetime
 import io
 
 import pytest
-from fastapi.testclient import TestClient
 
-from cladia import config, library, metatable
+from cladia import library, metatable
 
 FASTA = ">Fuc_01\nACGTACGTACGT\n>Fuc_02\nACGTTTGGAACC\n>Fuc_03\nGGGGCCCCAAAA\n"
 
@@ -41,15 +40,6 @@ def test_reads_excel_with_dates_and_numbers():
     assert rows == [["Fuc_01", "2023-06-05", "12", "V-1"], ["Fuc_02", "", "3.5", ""]]
     with pytest.raises(ValueError, match="old Excel"):
         metatable.read_table("old.xls", b"\xd0\xcf\x11\xe0 rest")
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-    from cladia.server import app
-    return TestClient(app)
 
 
 def test_ambiguity_stale_preview_and_large_list_history(client, monkeypatch):

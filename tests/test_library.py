@@ -1,7 +1,3 @@
-import cladia.request_context as http_request_context
-import cladia.request_context as http_request_context
-import cladia.execution as owner_execution
-import cladia.tool_plugins.mauve as owner_mauve
 """The library (Cladia's own copies) and the API on top of it.
 
 Run with:  python -m pytest tests
@@ -22,16 +18,16 @@ from fastapi.testclient import TestClient
 
 from cladia import config, jobs, library
 from cladia.genbank import read_records
+import cladia.request_context as http_request_context
+import cladia.execution as owner_execution
+import cladia.tool_plugins.mauve as owner_mauve
 
 DATA = Path(__file__).parent / "data"
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, data_folder):
     """Empty data folder, plus a separate folder with the user's own files."""
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     files = tmp_path / "my files"
     files.mkdir()
     shutil.copy(DATA / "synthetic_mt.gb", files / "synthetic_mt.gb")
@@ -876,7 +872,7 @@ def test_restore_mapping_sidecars_with_name_collisions(setup, tmp_path):
     assert (library.library_dir() / (restored["bam"] + ".bai")).read_bytes() == b"index data"
     assert (library.library_dir() / restored["reads"]).read_bytes() == b"reads data"
     assert all((library.library_dir() / name).read_bytes() == b"existing" for name in originals.values())
-    assert library.mapping_data(restored) == {"example": 1}
+    assert library.item_data(restored) == {"example": 1}
 
 
 def test_trash_restore_rolls_back_files_if_index_save_fails(setup, monkeypatch):

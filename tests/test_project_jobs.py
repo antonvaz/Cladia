@@ -1,6 +1,5 @@
-import cladia.request_context as http_request_context
-import cladia.execution as owner_execution
 """Project jobs, cancellation and normal-close protection; all data is temporary."""
+
 import json
 import threading
 import time
@@ -10,15 +9,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cladia import config, jobs, library, projects
+import cladia.request_context as http_request_context
+import cladia.execution as owner_execution
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
+def client(monkeypatch, data_folder):
     monkeypatch.setattr(jobs, "JOBS", {})
     monkeypatch.setattr(jobs, "_queue", [])
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     client.post("/api/library/upload", json={"filename": "sample.fa", "text": ">sample\nACGT\n"})

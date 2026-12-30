@@ -11,17 +11,14 @@ import pytest
 from Bio import SeqIO
 from fastapi.testclient import TestClient
 
-from cladia import config, library
+from cladia import library
 
 DATA = Path(__file__).parent / "data"
 NOTE = 'FEATURES             Location/Qualifiers\n     misc_feature    1..10\n                     /note="{}"\n'
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+def setup(tmp_path, data_folder):
     files = tmp_path / "my files"
     files.mkdir()
     from cladia.server import app

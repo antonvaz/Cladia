@@ -4,14 +4,11 @@ import zipfile
 
 import pytest
 
-from cladia import config, history, library, projects
+from cladia import history, library, projects
 
 
 @pytest.fixture
-def alignment(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
+def alignment(tmp_path, data_folder):
     source = tmp_path / "pair.fasta"
     source.write_text(">one\nACGT\n>two\nAGGT\n")
     return library.get_item(library.add_output(source, "pair", kind="alignment"))
@@ -72,11 +69,8 @@ def test_snp_plugin_attaches_calls_and_can_save_copy(alignment, tmp_path):
     assert library.alignment_variants(copied) == library.alignment_variants(library.get_item(alignment["id"]))
 
 
-def test_alignment_variant_plugin_calls_internal_insertions_and_deletions(tmp_path, monkeypatch):
+def test_alignment_variant_plugin_calls_internal_insertions_and_deletions(tmp_path, data_folder):
     from cladia.tool_plugins.alignment_snps import run
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
     source = tmp_path / "gapped.fasta"
     source.write_text(">ref\nACG-TAC\n>insertion\nACGGTAC\n>deletion\nA-G-TAC\n")
     item = library.get_item(library.add_output(source, "gapped", kind="alignment"))
@@ -93,11 +87,8 @@ def test_alignment_variant_plugin_calls_internal_insertions_and_deletions(tmp_pa
                 if not line.startswith("#")]
 
 
-def test_alignment_variant_plugin_marks_repeat_indels(tmp_path, monkeypatch):
+def test_alignment_variant_plugin_marks_repeat_indels(tmp_path, data_folder):
     from cladia.tool_plugins.alignment_snps import run
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
     source = tmp_path / "repeat.fasta"
     source.write_text(">ref\nAAAAAC\n>short\nAAA-AC\n")
     item = library.get_item(library.add_output(source, "repeat", kind="alignment"))
@@ -108,11 +99,8 @@ def test_alignment_variant_plugin_marks_repeat_indels(tmp_path, monkeypatch):
     assert "TYPE=INDEL;RU=A" in rows[0]
 
 
-def test_terminal_gap_is_missing_call_not_deletion(tmp_path, monkeypatch):
+def test_terminal_gap_is_missing_call_not_deletion(tmp_path, data_folder):
     from cladia.tool_plugins.alignment_snps import run
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
     source = tmp_path / "terminal.fasta"
     source.write_text(">ref\nACGT\n>short\n-CGT\n>changed\nTCGT\n")
     item = library.get_item(library.add_output(source, "terminal", kind="alignment"))
@@ -133,11 +121,8 @@ def test_terminal_gap_is_missing_call_not_deletion(tmp_path, monkeypatch):
     ("A--C", "G--C", [(1, "A", "G")]),
     ("A-C", "NTC", [(2, "C", "TC")]),
 ])
-def test_indels_preserve_adjacent_snps_and_valid_reference_coordinates(tmp_path, monkeypatch, reference, sample, expected):
+def test_indels_preserve_adjacent_snps_and_valid_reference_coordinates(tmp_path, reference, sample, expected, data_folder):
     from cladia.tool_plugins.alignment_snps import run
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
     source = tmp_path / "edge.fasta"
     source.write_text(f">ref\n{reference}\n>sample\n{sample}\n")
     item = library.get_item(library.add_output(source, "edge", kind="alignment"))

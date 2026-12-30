@@ -16,7 +16,7 @@ os.environ['CLADIA_DATA'] = str(scratch / 'data')
 (scratch / 'data/.cladia').mkdir(parents=True)
 from Bio import SeqIO
 from Bio.Align import PairwiseAligner
-from cladia import config, jobs, library, mapping
+from cladia import config, library, mapping
 import cladia.execution as owner_execution
 import cladia.tool_plugins.minimap2 as owner_minimap2
 from make_long_reads import simulate
@@ -42,7 +42,7 @@ for kind, error, fasta in [('ont', .08, False), ('ont_hq', .005, False), ('clr',
     job = {'id': 'qa-' + name, 'cores': 4, 'log': '', 'outputs': []}
     start = time.perf_counter()
     owner_minimap2.run_mapping(job, work, reference=reference, groups=mapping.read_groups([reads], kind), output=name, read_type=kind)
-    data = library.mapping_data(library.get_item(job['outputs'][0]['id']))
+    data = library.item_data(library.get_item(job['outputs'][0]['id']))
     consensus, _ = mapping.consensus_sequence(data['consensus_ref'], {int(k): v for k, v in data['insertions'].items()})
     aligner = PairwiseAligner(mode='global', match_score=1, mismatch_score=-1, open_gap_score=-2, extend_gap_score=-1)
     aln = aligner.align(truth, consensus)[0]
@@ -70,7 +70,7 @@ job = {'id': 'qa-illumina', 'cores': 4, 'log': '', 'outputs': []}
 groups = mapping.read_groups(paths)
 assert len(groups) == 1 and len(groups[0]['files']) == 2
 owner_minimap2.run_mapping(job, work, reference=reference, groups=groups, output='illumina')
-data = library.mapping_data(library.get_item(job['outputs'][0]['id']))
+data = library.item_data(library.get_item(job['outputs'][0]['id']))
 assert data['summary']['covered_percent'] == 100
 assert data['consensus_ref'] == truth
 results.append({'illumina': data['summary']['covered_percent'], 'preset': data['options']['preset']})
@@ -85,7 +85,7 @@ job = {'id': 'qa-extension', 'cores': 4, 'log': '', 'outputs': []}
 reads = scratch / 'hifi.fq'
 owner_minimap2.run_mapping(job, work, reference=library.get_item(ids[0]), groups=mapping.read_groups([reads], 'hifi'),
              output='extension', read_type='hifi', extend_rounds=1)
-data = library.mapping_data(library.get_item(job['outputs'][0]['id']))
+data = library.item_data(library.get_item(job['outputs'][0]['id']))
 assert data['extension']['left'] > 0 and data['extension']['right'] > 0, data['extension']
 results.append({'hifi_extension': data['extension']})
 print(json.dumps({'scratch': str(scratch), 'results': results}, indent=2))

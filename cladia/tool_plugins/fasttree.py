@@ -19,24 +19,18 @@ ENGINE = {
 
 FASTTREE_STAGES = ["Starting tree", "Minimum-evolution rounds", "Maximum-likelihood rounds", "Lengths and support"]
 
+
 def run(job, workdir, operation, items, output, add_to=None, program="fasttree"):
-    return run_tree(job, workdir, items[0], program, output)
-
-
-def _is_protein(records):
-    """An alignment is protein when most of its letters aren't nucleotide codes."""
-    return api.looks_protein("".join(str(r.seq) for r in records))
-
-def run_tree(job, workdir, item, program, output, model='auto', bootstrap=True, outgroup=None, threads='AUTO'):
-    records, renamed = api.tree_rows(item)
+    records, _ = api.tree_rows(items[0])
     api.write_fasta(records, workdir / 'aln.fasta')
-    protein = _is_protein(records)
+    protein = api.looks_protein("".join(str(r.seq) for r in records))
     api.steps(job, *FASTTREE_STAGES)
     api.ensure_tools_image(job)
     job['progress']['detail'] = ''
     args = ['env', f"OMP_NUM_THREADS={job.get('cores', 1)}", 'fasttreeMP', *(['-lg'] if protein else ['-nt', '-gtr']), '-gamma', '/data/aln.fasta']
     (workdir / 'tree.nwk').write_text(api.tool_watched(job, args, workdir, _watch_fasttree), encoding='utf-8')
     api.add_output(job, workdir / 'tree.nwk', output, kind='tree')
+
 
 def _watch_fasttree(text, progress):
     lines = [l.strip() for l in re.split(r"[\r\n]+", text) if l.strip()]

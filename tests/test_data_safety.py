@@ -12,19 +12,16 @@ from Bio.SeqFeature import SeqFeature, SimpleLocation
 from Bio.SeqRecord import SeqRecord
 from fastapi.testclient import TestClient
 
-from cladia import config, genbank, history, item_inputs, library, projects, request_context, tool_registry
+from cladia import config, files, genbank, history, item_inputs, library, projects, request_context, tool_registry
 from cladia.server import app
 
 BASES = "".join(random.Random(1).choices("ACGT", k=900))
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / ".cladia")
+def client(monkeypatch, data_folder):
     monkeypatch.setattr(request_context, "LOCKS", {})
     monkeypatch.setattr(request_context, "UNSAVED", set())
-    library.ensure_folders()
     return TestClient(app, headers={"X-Cladia-Window": "main"})
 
 
@@ -248,7 +245,7 @@ def test_a_window_with_unsaved_changes_is_asked_about_however_old_its_lock(clien
 def test_settings_that_cant_be_read_arent_replaced_by_the_defaults(client, monkeypatch):
     config.save_settings({"submitters": [{"name": "Lab"}], "ncbi_email": "lab@example.org"})
     before = (config.APP_DIR / "settings.json").read_bytes()
-    monkeypatch.setattr(config.time, "sleep", lambda s: None)
+    monkeypatch.setattr(files.time, "sleep", lambda s: None)
     real = Path.read_text
     def busy(self, *args, **kwargs):
         if self.name == "settings.json":

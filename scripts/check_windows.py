@@ -17,7 +17,7 @@ sys.stdout.reconfigure(errors="replace")  # (a console that can't show a charact
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from cladia import config, jobs, linux  # noqa: E402
+from cladia import config, linux  # noqa: E402
 import cladia.execution as owner_execution
 
 

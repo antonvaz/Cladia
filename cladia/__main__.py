@@ -23,8 +23,7 @@ from . import config
 STARTING = """<!doctype html><html><body style="margin:0; height:100vh; display:grid; place-items:center;
   background:#f4f5f7; color:#687280; font:15px 'Segoe UI', system-ui, sans-serif">Starting Cladia…</body></html>"""
 
-_instance = None  # the mutex handle, kept for the process's life (the OS releases it)
-_legacy_instance = None
+_instances = {}  # prefix -> its mutex handle, kept for the process's life (the OS releases it)
 _library_note = None  # the library's list came from its backup: said once the window is up
 CLOSING_WAIT = 15  # s a new Cladia waits for one that is still closing
 
@@ -33,7 +32,6 @@ def take_instance(path=None, prefix="Cladia"):
     """True if this process may use the data folder, False if another Cladia has it.
     A Windows named mutex per data folder; the OS releases it when the process ends.
     Linux: a locked file in the data folder's .cladia, released the same way."""
-    global _instance, _legacy_instance
     if os.name != "nt":
         import fcntl
         lock = Path(path or config.DATA_DIR) / ".cladia" / "instance.lock"
@@ -47,10 +45,7 @@ def take_instance(path=None, prefix="Cladia"):
         except OSError:
             handle.close()
             return False
-        if prefix == "Cladia":
-            _instance = handle
-        else:
-            _legacy_instance = handle
+        _instances[prefix] = handle
         return True
     import ctypes
     from ctypes import wintypes
@@ -67,10 +62,7 @@ def take_instance(path=None, prefix="Cladia"):
     if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
         kernel32.CloseHandle(handle)
         return False
-    if prefix == "Cladia":
-        _instance = handle
-    else:
-        _legacy_instance = handle
+    _instances[prefix] = handle
     return True
 
 
@@ -240,7 +232,7 @@ def main():
         deadline = time.time() + CLOSING_WAIT
         while time.time() < deadline and not take_instance():
             time.sleep(0.3)
-        if not _instance:
+        if "Cladia" not in _instances:
             already_running()  # still there, without a window (e.g. --browser): say where it is
             return
 

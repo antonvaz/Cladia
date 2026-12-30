@@ -76,9 +76,3 @@ def test_tools_endpoint_includes_builtins_without_measuring_disk(storage, monkey
     assert all("storage" in e for e in rows)
     assert {e["id"] for e in registry.installable()} == {"clustal_omega", "getorganelle", "krait", "muscle", "macse", "raxml_ng", "mrbayes", "trnascan", "aragorn", "trimal", "clipkit"}
     assert all(e["packages"] and e["version"] for e in registry.installable())
-
-
-def test_package_footprint_is_separate_from_dependencies(storage):
-    (storage/"bin").mkdir();(storage/"bin/tool").write_bytes(b"12345")
-    (storage/"engine.py").write_bytes(b"12")
-    assert tool_storage.package_size(storage)==7

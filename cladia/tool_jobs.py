@@ -1,11 +1,11 @@
 """Core preparation for generated tool jobs, independent of HTTP handlers."""
-from . import blast_support
 import re
-from Bio.Data import CodonTable
-from .item_inputs import InputError, _item_in
 
-from . import blastdb, graph, job_outputs, jobs, library, mapping, primers, reads, sanger
+from Bio.Data import CodonTable
+
+from . import blast_support, blastdb, graph, job_outputs, jobs, library, mapping, primers, reads, sanger
 from .genbank import looks_protein
+from .item_inputs import InputError, _item_in, result_folder
 
 
 def _annotation_batches(ids, suffix, leave_out=None):
@@ -32,13 +32,17 @@ def _annotation_options(items, save_copy, busy):
     return {"apply": True, "busy": busy}
 
 
-def submit_denovo(req, resolved, items, engine, options, busy):
+def _submit_annotation(req, engine, options, busy, title, suffix):
     """One job per list (results kept as a list) and one for the loose sequences."""
-    return [jobs.submit(engine.get("jobKind", engine["id"]), f"{engine['label']}: {label}", engine["run"],
+    return [jobs.submit(engine.get("jobKind", engine["id"]), f"{title}: {label}", engine["run"],
                         folder=library.folder_of(members[0]), resources=(engine["lane"], engine["cores"]),
                         operation=req.operation, items=members, output=req.output, into=into,
                         **options, **_annotation_options(members, req.save_copy, busy))
-            for members, into, label in _annotation_batches(req.inputs["sequences"], f"_{engine['id']}")]
+            for members, into, label in _annotation_batches(req.inputs["sequences"], suffix)]
+
+
+def submit_denovo(req, resolved, items, engine, options, busy):
+    return _submit_annotation(req, engine, options, busy, engine["label"], f"_{engine['id']}")
 
 
 def submit_reference(req, resolved, items, engine, options, busy):
@@ -58,23 +62,11 @@ def submit_reference(req, resolved, items, engine, options, busy):
 def submit_orfs(req, resolved, items, engine, options, busy):
     if options["code"] and options["code"] not in CodonTable.unambiguous_dna_by_id:
         raise InputError(400, f"Unknown genetic code: {options['code']}")
-    return [jobs.submit("orfs", f"Find ORFs: {label}", engine["run"], folder=library.folder_of(members[0]),
-                        cores=1, resources=(engine["lane"], engine["cores"]), operation=req.operation,
-                        items=members, output=req.output, into=into, **options,
-                        **_annotation_options(members, req.save_copy, busy))
-            for members, into, label in _annotation_batches(req.inputs["sequences"], "_orfs")]
+    return _submit_annotation(req, engine, options, busy, "Find ORFs", "_orfs")
 
 
 def submit_trnas(req, resolved, items, engine, options, busy):
-    return [jobs.submit(engine.get("jobKind", engine["id"]), f"Find tRNAs: {label}", engine["run"],
-                        folder=library.folder_of(members[0]), resources=(engine["lane"], engine["cores"]),
-                        operation=req.operation, items=members, output=req.output, into=into, **options,
-                        **_annotation_options(members, req.save_copy, busy))
-            for members, into, label in _annotation_batches(req.inputs["sequences"], "_trnas")]
-
-
-def _folder(req, items):
-    return library.result_folder(items, req.folder if "folder" in req.model_fields_set else library.DEFAULT_FOLDER)
+    return _submit_annotation(req, engine, options, busy, "Find tRNAs", "_trnas")
 
 
 def submit_download(req, resolved, items, engine, options, busy):
@@ -85,7 +77,7 @@ def submit_download(req, resolved, items, engine, options, busy):
     if bad:
         raise InputError(400, f"Not GenBank accessions: {', '.join(bad[:10])}")
     first = accessions[0] + (f" and {len(accessions) - 1} more" if len(accessions) > 1 else "")
-    return jobs.submit("download", f"Download {first}", engine["run"], folder=_folder(req, []),
+    return jobs.submit("download", f"Download {first}", engine["run"], folder=result_folder(req, []),
                        resources=(engine["lane"], engine["cores"]), operation=req.operation, items=[],
                        output=req.output.strip() or "GenBank download", accessions=accessions,
                        as_list=options["as_list"])
@@ -121,7 +113,7 @@ def submit_primers(req, resolved, items, engine, options, busy):
             raise InputError(400, "The GC range must have minimum ≤ maximum")
         options["num_return"] = max(1, min(int(options["num_return"]), 20))
         return [jobs.submit("primers", f"Design primers: {template['label']}", engine["run"],
-                            folder=_folder(req, [template]), resources=(engine["lane"], engine["cores"]),
+                            folder=result_folder(req, [template]), resources=(engine["lane"], engine["cores"]),
                             operation=req.operation, items=[template], output=req.output, **options)]
     try:
         forward = primers.validate(resolved["forward"], "forward primer")
@@ -129,7 +121,7 @@ def submit_primers(req, resolved, items, engine, options, busy):
     except ValueError as exc:
         raise InputError(400, str(exc)) from exc
     label = items[0]["label"] if len(items) == 1 else f"{len(items)} sequences"
-    return [jobs.submit("pcr", f"Test primers: {label}", engine["run"], folder=_folder(req, items),
+    return [jobs.submit("pcr", f"Test primers: {label}", engine["run"], folder=result_folder(req, items),
                         resources=(engine["lane"], engine["cores"]), operation=req.operation,
                         items=items, output=req.output, forward=forward, reverse=reverse, **options)]
 
@@ -256,7 +248,7 @@ def _read_groups(paths, read_type="illumina"):
 
 def submit_comparison(req, resolved, items, engine, options, busy):
     return jobs.submit(engine.get("jobKind", engine["id"]), f"Compare {len(items)} genomes", engine["run"],
-                       folder=_folder(req, items), resources=(engine["lane"], engine["cores"]),
+                       folder=result_folder(req, items), resources=(engine["lane"], engine["cores"]),
                        operation=req.operation, items=items, add_to=None,
                        output=library.safe_name(req.output) or "alignment", **options)
 
@@ -266,7 +258,7 @@ def submit_map(req, resolved, items, engine, options, busy):
         raise InputError(400, "Extension rounds are currently supported for Illumina and HiFi reads only")
     groups = _read_groups(resolved["read_files"], options.get("read_type", "illumina"))
     return jobs.submit(engine.get("jobKind", engine["id"]), f"Map reads: {items[0]['label']}", engine["run"],
-                       folder=_folder(req, []), resources=(engine["lane"], engine["cores"]),
+                       folder=result_folder(req, []), resources=(engine["lane"], engine["cores"]),
                        operation=req.operation, items=items, add_to=None,
                        output=library.safe_name(req.output) or "mapping", groups=groups, **options)
 
@@ -295,7 +287,7 @@ def submit_assembly(req, resolved, items, engine, options, busy):
     else:
         title = f"Assemble {len(items)} reads"
     return jobs.submit(engine.get("jobKind", engine["id"]), title, engine["run"],
-                       folder=_folder(req, items), resources=(engine["lane"], engine["cores"]),
+                       folder=result_folder(req, items), resources=(engine["lane"], engine["cores"]),
                        operation=req.operation, items=items, add_to=None, output=output, **extra, **options)
 
 
@@ -309,11 +301,7 @@ def submit_alignment_snps(req, resolved, items, engine, options, busy):
 
 
 def submit_microsatellites(req, resolved, items, engine, options, busy):
-    return [jobs.submit(engine.get("jobKind", engine["id"]), f"Find microsatellites: {label}", engine["run"],
-                        folder=library.folder_of(members[0]), resources=(engine["lane"], engine["cores"]),
-                        operation=req.operation, items=members, output=req.output, into=into, **options,
-                        **_annotation_options(members, req.save_copy, busy))
-            for members, into, label in _annotation_batches(req.inputs["sequences"], "_microsatellites")]
+    return _submit_annotation(req, engine, options, busy, "Find microsatellites", "_microsatellites")
 
 
 HOOKS = {

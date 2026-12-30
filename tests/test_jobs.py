@@ -1,15 +1,3 @@
-import cladia.tool_plugins.minimap2 as owner_minimap2
-import cladia.tool_plugins.fasttree as owner_fasttree
-import cladia.execution as owner_execution
-import cladia.job_progress as owner_job_progress
-import cladia.tool_plugins.fasttree as owner_fasttree
-import cladia.tool_plugins.iqtree as owner_iqtree
-import cladia.tool_plugins.mafft as owner_mafft
-import cladia.tool_plugins.mauve as owner_mauve
-import cladia.tool_plugins.ncbi_blast as owner_ncbi_blast
-import cladia.tool_plugins.orfs as owner_orfs
-import cladia.tool_plugins.primer3 as owner_primer3
-import cladia.tool_plugins.primer_test as owner_primer_test
 """Genetic codes and the jobs (containers replaced by stand-ins).
 
 Run with:  python -m pytest tests
@@ -32,16 +20,24 @@ from fastapi.testclient import TestClient
 
 from cladia import config, jobs, library
 from cladia.genbank import genetic_code, read_records, write_record, read_record
+import cladia.tool_plugins.minimap2 as owner_minimap2
+import cladia.tool_plugins.fasttree as owner_fasttree
+import cladia.execution as owner_execution
+import cladia.job_progress as owner_job_progress
+import cladia.tool_plugins.iqtree as owner_iqtree
+import cladia.tool_plugins.mafft as owner_mafft
+import cladia.tool_plugins.mauve as owner_mauve
+import cladia.tool_plugins.ncbi_blast as owner_ncbi_blast
+import cladia.tool_plugins.orfs as owner_orfs
+import cladia.tool_plugins.primer3 as owner_primer3
+import cladia.tool_plugins.primer_test as owner_primer_test
 
 DATA = Path(__file__).parent / "data"
 
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
+def setup(tmp_path, monkeypatch, data_folder):
     """Empty data folder; containers record their arguments instead of running."""
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     files = tmp_path / "my files"
     files.mkdir()
     shutil.copy(DATA / "synthetic_mt.gb", files / "synthetic_mt.gb")
@@ -289,7 +285,7 @@ def test_primer_design_job(setup, tmp_path, monkeypatch):
     job = {"log": "", "outputs": []}
     owner_primer3.run_design(job, tmp_path, item, product_min=50, product_max=200)
     assert [output["kind"] for output in job["outputs"]] == ["primers"]
-    result = library.primers_data(library.get_item(job["outputs"][0]["id"]))
+    result = library.item_data(library.get_item(job["outputs"][0]["id"]))
     assert result["mode"] == "design" and result["date"]
     assert result["parameters"]["product_min"] == 50 and result["parameters"]["num_return"] == 5
     assert len(result["pairs"]) == 1
@@ -306,7 +302,7 @@ def test_primer_test_job(setup, tmp_path):
     owner_primer_test.run_test(job, tmp_path, [item], "ACGTACGT", "ACGTACGT", product_min=8,
                          product_max=20, both_orientations=False)
     assert [output["kind"] for output in job["outputs"]] == ["primers"]
-    result = library.primers_data(library.get_item(job["outputs"][0]["id"]))
+    result = library.item_data(library.get_item(job["outputs"][0]["id"]))
     assert result["mode"] == "test" and result["hits"]
     assert result["parameters"]["both_orientations"] is False
     assert result["sequences"] == 1
@@ -444,7 +440,7 @@ def test_tree_jobs(setup, tmp_path, monkeypatch):
     assert aln["kind"] == "alignment"
 
     job = {"log": "", "outputs": [], "id": "j1"}
-    owner_fasttree.run_tree(job, tmp_path, aln, "fasttree", "ft")
+    owner_fasttree.run(job, tmp_path, "tree.build", [aln], "ft")
     args, workdir = calls[-1]
     assert args == ["env", "OMP_NUM_THREADS=1", "fasttreeMP", "-nt", "-gtr", "-gamma", "/data/aln.fasta"]
     # names the tree programs keep as they are
@@ -460,7 +456,7 @@ def test_tree_jobs(setup, tmp_path, monkeypatch):
     monkeypatch.setattr(owner_execution, "tool", fake_iqtree)
     job = {"log": "", "outputs": [], "id": "j2"}
     (tmp_path / "iq").mkdir()
-    owner_iqtree.run_tree(job, tmp_path / "iq", aln, "iqtree", "iq", outgroup="s/two")
+    owner_iqtree.run(job, tmp_path / "iq", "tree.build", [aln], "iq", outgroup="s/two")
     args, _ = calls[-1]
     assert args == ["iqtree3", "-s", "/data/aln.fasta", "--prefix", "/data/run", "--seed", "1", "-m", "MFP",
                     "-T", "1", "-B", "1000", "-o", "s_two"]
@@ -588,7 +584,7 @@ def test_blast_job(setup, monkeypatch, tmp_path):
     assert asked[0]["MEGABLAST"] == "on" and asked[0]["ENTREZ_QUERY"] == "Rhodophyta[organism]"
     (out,) = job["outputs"]
     assert (out["kind"], out["label"]) == ("blast", "q BLAST")
-    (hit,) = library.blast_data(library.get_item(out["id"]))["hits"]
+    (hit,) = library.item_data(library.get_item(out["id"]))["hits"]
     assert (hit["organism"], hit["max_score"], hit["total_score"], hit["cover"], hit["identity"]) == \
         ("Chondrus crispus", 80.5, 100.5, 70, 90.0)
     assert hit["evalue"] == 1e-20 and "hsps" not in hit

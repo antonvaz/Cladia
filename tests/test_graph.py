@@ -8,10 +8,8 @@ graph, likewise (tests/data/README.md).
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
 
-from cladia import config, graph, library
-from cladia.genbank import read_records
+from cladia import graph, library
 
 DATA = Path(__file__).parent / "data"
 
@@ -23,15 +21,6 @@ S\tC\t*\tLN:i:7
 L\tA\t+\tB\t+\t3M
 L\tB\t+\tA\t+\t3M
 """
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-    from cladia.server import app
-    return TestClient(app)
 
 
 def test_read_gfa():
@@ -94,6 +83,9 @@ def test_graph_hits(client, tmp_path):
               "hits": [{"query": 0, "node": "A", "identity": 99.0, "qstart": 1, "qend": 10, "start": 1, "end": 10}]}
     library.set_graph_hits(library.get_item(graph_id), result)
     assert client.get(f"/api/graph/{graph_id}").json()["hits"] == result
+    # its reference is gone from the library: the views still open, without it
+    assert client.get(f"/api/graph/{graph_id}/tracks").status_code == 200
+    assert client.get(f"/api/graph/{graph_id}/layout").json()["reference"] is None
     # kept beside the graph: a copy has them too, and they go with it to the trash
     copy = library.duplicate(library.get_item(graph_id))
     assert library.graph_hits(library.get_item(copy)) == result

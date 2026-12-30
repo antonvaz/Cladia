@@ -18,7 +18,8 @@ ENGINE = {
     "id": "aragorn", "label": "ARAGORN", "order": 20,
     "blurb": "Find tRNA and tmRNA genes, including tRNAs with introns.",
     "supports": ["annotate.trna"], "optional": True, "lane": "compute", "cores": 1, "jobKind": "aragorn",
-    "conda": {"version": VERSION, "spec": "aragorn=1.2.41"},
+    "conda": {"version": VERSION, "spec": "aragorn=1.2.41",
+              "check": ["bash", "-c", "aragorn -h 2>&1 | head -5"], "answer": f"ARAGORN v{VERSION}"},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/aragorn-*"],
                 "estimateBytes": 6_000_000},
     "citations": [("ARAGORN", "Laslett and Canback (2004), Nucleic Acids Research 32:11",
@@ -36,23 +37,6 @@ ENGINE = {
 AMINO = {"Ala": "A", "Arg": "R", "Asn": "N", "Asp": "D", "Cys": "C", "Gln": "Q", "Glu": "E", "Gly": "G",
          "His": "H", "Ile": "I", "Leu": "L", "Lys": "K", "Met": "M", "Phe": "F", "Pro": "P", "Ser": "S",
          "Thr": "T", "Trp": "W", "Tyr": "Y", "Val": "V", "Sec": "U", "Pyl": "O"}
-
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _version(job, workdir):
-    text = api.run_container(job, api.tools_image(), api.conda_command(ENGINE, ["bash", "-c", "aragorn -h 2>&1 | head -5"]), workdir)
-    found = re.search(r"ARAGORN v(\d+\.\d+\.\d+)", text)
-    if not found or found.group(1) != VERSION:
-        raise RuntimeError(f"Expected ARAGORN {VERSION}, got {text.strip()[:80]!r}; reinstall it in Settings › Tools")
-    api.record_tool(job, "ARAGORN", VERSION, [{"tool": t, "reference": r, "url": u} for t, r, u in ENGINE["citations"]])
 
 
 # ── Reading ARAGORN's batch output (-w) ──────────────────────────────────
@@ -84,21 +68,6 @@ def read_batch(text):
     return hits
 
 
-def _wrap(pieces, length):
-    """1-based (start, end) pieces, possibly past a circular sequence's end ->
-    0-based inclusive pieces in the sequence, in order (across the origin: the
-    piece at the end first)."""
-    out = []
-    for s, e in pieces:
-        if e <= length:
-            out.append((s - 1, e - 1))
-        elif s > length:
-            out.append((s - 1 - length, e - 1 - length))
-        else:
-            out += [(s - 1, length - 1), (0, e - 1 - length)]
-    return out
-
-
 def features(hit, length):
     """A hit as [gene, tRNA or tmRNA] editor features."""
     start, end = hit["start"], hit["end"]
@@ -112,8 +81,6 @@ def features(hit, length):
         else:
             a = end - distance - size + 2
         pieces = [(start, a - 1), (a + size, end)]
-    parts = _wrap(pieces, length)
-    whole = _wrap([(start, end)], length)
     if hit["kind"] == "tmRNA":
         gene, type_, notes = "ssrA", "tmRNA", {"product": ["transfer-messenger RNA"],
                                                 "note": [f"tag peptide {hit['codon']}; ARAGORN"]}
@@ -124,22 +91,10 @@ def features(hit, length):
         notes = {"product": [f"tRNA-{hit['amino'] if hit['amino'] in AMINO else 'OTHER'}"],
                  "note": [f"anticodon {anticodon}; ARAGORN"]}
     notes["inference"] = [f"COORDINATES:profile:ARAGORN:{VERSION}"]
-
-    def feature(kind, locations, qualifiers):
-        out = {"name": gene, "type": kind, "strand": hit["strand"], "notes": qualifiers,
-               "start": locations[0][0], "end": locations[-1][1]}
-        if len(locations) > 1:
-            out["locations"] = [{"start": s, "end": e} for s, e in locations]
-        return out
-    return [feature("gene", whole, {"gene": [gene]}), feature(type_, parts, {"gene": [gene], **notes})]
+    return api.trna_features(gene, type_, hit["strand"], pieces, length, notes)
 
 
 # ── Running it ───────────────────────────────────────────────────────────
-
-def _facts(feature, length):
-    locations = feature.get("locations") or [{"start": feature["start"], "end": feature["end"]}]
-    return feature["type"], feature["strand"], api.transfer_spans(locations, length)
-
 
 def run(job, workdir, operation, items, output, into=None, apply=False, busy=None, add_to=None,
         model="standard", tmrna=True, introns=True, replace=False):
@@ -156,7 +111,7 @@ def run(job, workdir, operation, items, output, into=None, apply=False, busy=Non
         circular = record.annotations.get("topology") == "circular"
         groups["c" if circular else "l"].append(f">s{index}\n{str(record.seq).upper()}\n")
         records.append(record)
-    _version(job, workdir)
+    api.check_version(job, ENGINE, workdir)
     flags = [*MODELS[model][0], *(["-m"] if tmrna else []), *(["-i"] if introns else [])]
     found = {}
     for topology, fasta in groups.items():
@@ -164,30 +119,9 @@ def run(job, workdir, operation, items, output, into=None, apply=False, busy=Non
             continue
         (workdir / f"input-{topology}.fa").write_text("".join(fasta), encoding="ascii", errors="replace")
         args = ["aragorn", *flags, f"-{topology}", "-w", "-o", f"/data/out-{topology}.txt", f"/data/input-{topology}.fa"]
-        api.run_container(job, api.tools_image(), api.conda_command(ENGINE, args), workdir)
+        api.conda_run(job, ENGINE, args, workdir)
         found.update(read_batch((workdir / f"out-{topology}.txt").read_text(encoding="utf-8", errors="replace")))
     api.step(job, 1)
     kinds = ("tRNA", "tmRNA") if tmrna else ("tRNA",)
-    results = []
-    for index, (item, record) in enumerate(zip(items, records)):
-        n = len(record)
-        hits = found.get(f"s{index}", [])
-        data = api.record_to_editor(record)
-        if replace:
-            gone = [_facts(f, n) for f in data["features"] if f["type"] in kinds]
-            data["features"] = [f for f in data["features"] if f["type"] not in kinds and not (
-                f["type"] == "gene" and any(api.transfer_same_feature((g[0], *_facts(f, n)[1:]), g) for g in gone))]
-        existing = [_facts(f, n) for f in data["features"] if f["type"] in kinds]
-        added = 0
-        for hit in hits:
-            gene, rna = features(hit, n)
-            if any(api.transfer_same_feature(_facts(rna, n), other) for other in existing):
-                continue
-            data["features"] += [gene, rna]
-            added += 1
-        path = workdir / f"result{index}.gb"
-        api.write_record(api.editor_to_record(data, original=record), path)
-        results.append((item, path))
-        job["log"] += f"{item['label']}: {len(hits)} gene{'s' if len(hits) != 1 else ''} found, {added} added\n"
-        api.step(job, 1, (index + 1) / len(items))
-    api.annotated(job, workdir, results, "_trnas", into, apply, busy)
+    pairs = [[features(hit, len(record)) for hit in found.get(f"s{index}", [])] for index, record in enumerate(records)]
+    api.trna_annotate(job, workdir, items, records, pairs, kinds, replace, into, apply, busy)

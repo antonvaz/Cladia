@@ -685,22 +685,10 @@ function openCurateMenu(e) {
 
 // The tree's Curate ▾: rerooting and removing tips are saved (↶ undoes them)
 function openTreeCurateMenu(e) {
-  const view = treeView, it = treeShown?.item;
-  if (!view || !it) return;
-  const node = view.selected >= 0 ? view.nodes[view.selected] : null;
-  const what = !node ? "" : node.tip ? `“${node.name}”` : `the selected clade (${node.tips} tips)`;
-  const removing = view.selectedTipNames();
-  const can = treeEditable();
+  if (!treeView || !treeShown?.item) return;
   const box = e.currentTarget.getBoundingClientRect();
-  showMenu({ clientX: box.left, clientY: box.bottom + 2 }, [
-    { heading: can ? "Edit (saved at once)" : "Edit" },
-    !can && !viewIds && ["Unlock to edit", () => setTreeEditMode(true)],
-    !node ? ["Reroot (select a clade or tip first)", null, true]
-      : [node.root ? "Reroot (the selection is the root)" : `Reroot on ${what}`, () => rerootTree(it, view.tipNames(node.index)), !can || node.root],
-    !removing.length ? ["Remove tips (select them first)", null, true]
-      : [removing.length === 1 ? `Remove the tip “${removing[0]}”` : `Remove the ${removing.length} selected tips`,
-        () => pruneTree(it, removing), !can],
-  ]);
+  showMenu({ clientX: box.left, clientY: box.bottom + 2 },
+    treeEditEntries(treeView.nodes[treeView.selected] || null, treeView.selectedTipNames(), "the selected clade"));
 }
 
 // ── Right-click on the viewer ───────────────────────────────────────────

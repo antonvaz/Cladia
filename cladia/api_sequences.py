@@ -1,7 +1,8 @@
 """Sequence, alignment and trace routes."""
 import hashlib
 import json
-from .request_context import IdsRequest, MetadataRequest, _free, _item, _item_in, _record_created, plain_json
+from .item_inputs import _item, _item_in
+from .request_context import IdsRequest, MetadataRequest, _free, _record_created, plain_json
 from pathlib import Path
 from Bio.Data import CodonTable
 from fastapi import HTTPException

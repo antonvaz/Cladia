@@ -30,12 +30,6 @@ AUTO_FROM = 300e3
 
 FIXED_THREADS = 4
 
-def run(job, workdir, operation, items, output, add_to=None, model="auto", bootstrap=True,
-        outgroup="", threads="AUTO", program="iqtree"):
-    return run_tree(job, workdir, items[0], program, output, model=model,
-                         bootstrap=bootstrap, outgroup=outgroup or None, threads=threads)
-
-
 def patterns(records):
     """How many distinct columns an alignment has (IQ-TREE's 'distinct patterns')."""
     return len(set(zip(*(str(r.seq).upper() for r in records))))
@@ -46,8 +40,10 @@ def iqtree_threads(sequences, patterns, cores):
         return "AUTO"
     return str(max(1, min(cores, FIXED_THREADS)))
 
-def run_tree(job, workdir, item, program, output, model='auto', bootstrap=True, outgroup=None, threads='AUTO'):
-    records, renamed = api.tree_rows(item)
+
+def run(job, workdir, operation, items, output, add_to=None, model="auto", bootstrap=True,
+        outgroup="", threads="AUTO", program="iqtree"):
+    records, renamed = api.tree_rows(items[0])
     api.write_fasta(records, workdir / 'aln.fasta')
     api.steps(job, *(['Choosing a model'] if model == 'auto' else []), 'Searching trees', 'Finishing')
     api.ensure_tools_image(job)
@@ -69,6 +65,7 @@ def run_tree(job, workdir, item, program, output, model='auto', bootstrap=True, 
     job['log'] += (workdir / 'run.iqtree').read_text(encoding='utf-8', errors='replace')
     shutil.copyfile(workdir / 'run.treefile', workdir / 'tree.nwk')
     api.add_output(job, workdir / 'tree.nwk', output, kind='tree')
+
 
 def _watch_iqtree(text, progress):
     """IQ-TREE's run.log: models tested of those it will test, then the tree

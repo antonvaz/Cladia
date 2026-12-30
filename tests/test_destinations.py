@@ -1,5 +1,5 @@
-import cladia.job_outputs as owner_job_outputs
 """Destination rules and folder edits during background work (isolated libraries)."""
+
 import threading
 import time
 
@@ -8,17 +8,15 @@ from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 from fastapi.testclient import TestClient
 
-from cladia import config, jobs, library
+from cladia import jobs, library
 from cladia.genbank import write_record
 from cladia.server import app
+import cladia.job_outputs as owner_job_outputs
 
 
 @pytest.fixture
-def storage(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
+def storage(tmp_path, monkeypatch, data_folder):
     monkeypatch.setattr(jobs, "JOBS", {})
-    library.ensure_folders()
     for folder in ["A", "B", "Reference", "Results"]:
         library.add_folder(folder)
     def sequence(name, folder):

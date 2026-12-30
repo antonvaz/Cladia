@@ -71,13 +71,10 @@ def test_presets_are_checked():
         submitter.check_presets([{**PRESET, "hold": "next year"}])
 
 
-def test_settings_import_and_export(tmp_path, monkeypatch):
+def test_settings_import_and_export(data_folder):
     from fastapi.testclient import TestClient
 
     from cladia import config, genbank, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     assert genbank.sniff("-- c\nSubmit-block ::= {\n}") == "sbt"
@@ -95,15 +92,12 @@ def test_settings_import_and_export(tmp_path, monkeypatch):
     assert client.post("/api/submitters/sbt", json={"preset": PRESET}).json()["text"] == text
 
 
-def test_submission_uses_the_submitter(tmp_path, monkeypatch):
+def test_submission_uses_the_submitter(tmp_path, data_folder):
     from pathlib import Path
 
     from fastapi.testclient import TestClient
 
     from cladia import config, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     client.put("/api/settings", json={"submitters": [PRESET]})

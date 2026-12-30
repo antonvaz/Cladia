@@ -690,20 +690,17 @@ $("at-scroller").addEventListener("keydown", (e) => {
 // ── Copy and export: the table as shown ──
 function atText(sep, selectedOnly = false) {
   const cols = atColumns();
-  const cell = (v) => (sep === "," && /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
   const rows = selectedOnly && at.chosen.size ? at.view.filter((r) => at.chosen.has(r.key)) : at.view;
   // (plain digits and a plain "-" for a spreadsheet, not the table's thousands separators and minus sign)
   const plain = (r, c) => (c.key === "start" || c.key === "end" || c.key === "length" ? String(r[c.key])
     : c.key === "strand" ? (r.strand === -1 ? "-" : "+") : atCell(r, c.key));
-  return [cols.map((c) => cell(c.label)).join(sep), ...rows.map((r) => cols.map((c) => cell(plain(r, c))).join(sep))].join("\n") + "\n";
+  return delimited([cols.map((c) => c.label), ...rows.map((r) => cols.map((c) => plain(r, c)))], sep);
 }
-async function atCopy(selectedOnly = false) {
-  try { await navigator.clipboard.writeText(atText("\t", selectedOnly)); } catch (e) { return toast("Couldn't copy", true); }
-  toast(selectedOnly && at.chosen.size ? "Selected rows copied: paste them into Excel" : "Table copied: paste it into Excel");
-}
+const atCopy = (selectedOnly = false) =>
+  copyTableText(atText("\t", selectedOnly), selectedOnly && at.chosen.size ? "Selected rows" : "Table");
 $("at-copy").onclick = () => atCopy(false);
 $("at-csv").onclick = () => {
-  const name = (seqShown?.items?.[0]?.name || "annotations").replace(/[\\/:*?"<>|\s]+/g, "_");
+  const name = fileName(seqShown?.items?.[0]?.name || "annotations");
   saveTextFile(`${name}_annotations.csv`, atText(","), "text/csv");
 };
 

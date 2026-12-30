@@ -28,6 +28,25 @@ def isolated_library_baseline(tmp_path_factory):
     return scratch
 
 
+@pytest.fixture
+def data_folder(tmp_path, monkeypatch):
+    """The test's own data folder, with an empty library."""
+    from cladia import config, library
+    folder = tmp_path / "Cladia"
+    monkeypatch.setattr(config, "DATA_DIR", folder)
+    monkeypatch.setattr(config, "APP_DIR", folder / ".cladia")
+    library.ensure_folders()
+    return folder
+
+
+@pytest.fixture
+def client(data_folder):
+    """Requests to a server on the test's own library."""
+    from cladia.server import app
+    from fastapi.testclient import TestClient
+    return TestClient(app)
+
+
 @pytest.hookimpl(hookwrapper=True, tryfirst=True)
 def pytest_runtest_teardown(item, nextitem):
     # Run before fixture teardown restores monkeypatched paths. A job's status

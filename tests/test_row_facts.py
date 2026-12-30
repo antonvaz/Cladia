@@ -5,14 +5,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from cladia import config, library
+from cladia import library
 
 
 @pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+def client(monkeypatch, data_folder):
     monkeypatch.setattr(library, "_row_facts", {})
     from cladia.server import app
     return TestClient(app)

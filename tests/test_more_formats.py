@@ -1,4 +1,3 @@
-import cladia.tool_plugins.genbank_download as owner_genbank_download
 """More import formats (gzip, EMBL, NEXUS, PHYLIP, Stockholm, trees with comments),
 NEXUS/PHYLIP export, and downloading from GenBank (NCBI replaced)."""
 
@@ -10,7 +9,8 @@ from pathlib import Path
 import pytest
 from Bio import AlignIO, Phylo, SeqIO
 
-from cladia import config, jobs, library
+from cladia import library
+import cladia.tool_plugins.genbank_download as owner_genbank_download
 
 DATA = Path(__file__).parent / "data"
 
@@ -39,10 +39,7 @@ end;
 
 
 @pytest.fixture
-def lib(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+def lib(tmp_path, data_folder):
     return tmp_path
 
 

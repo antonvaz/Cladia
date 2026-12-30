@@ -3,7 +3,7 @@ from io import StringIO
 
 from Bio import SeqIO
 from Bio.Seq import Seq
-from Bio.SeqFeature import AfterPosition, BeforePosition, FeatureLocation, SeqFeature
+from Bio.SeqFeature import AfterPosition, BeforePosition, SeqFeature
 from Bio.SeqRecord import SeqRecord
 
 from cladia import checks, submission

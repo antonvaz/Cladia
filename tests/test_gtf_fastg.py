@@ -36,13 +36,10 @@ def test_fastg_becomes_gfa():
     assert sniff(">seq1 desc\nACGT\n") == "fasta"
 
 
-def test_import_through_the_library(tmp_path, monkeypatch):
+def test_import_through_the_library(data_folder):
     from fastapi.testclient import TestClient
 
     from cladia import config, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     a, b = "ACGTACGTAAGGCCTTAGCATTGC", "CCTTAGCATTGCTTTGGGAAACCC"
@@ -55,15 +52,12 @@ def test_import_through_the_library(tmp_path, monkeypatch):
     assert "error" not in done and done["results"][0]["added"] >= 3
 
 
-def test_graph_from_contigs(tmp_path, monkeypatch):
+def test_graph_from_contigs(data_folder):
     import random
 
     from fastapi.testclient import TestClient
 
     from cladia import config, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     random.seed(3)
@@ -80,15 +74,12 @@ def test_graph_from_contigs(tmp_path, monkeypatch):
     assert layout["groups"]
 
 
-def test_circularize_a_contig_whose_end_repeats_its_start(tmp_path, monkeypatch):
+def test_circularize_a_contig_whose_end_repeats_its_start(data_folder):
     import random
 
     from fastapi.testclient import TestClient
 
     from cladia import config, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
     from cladia.server import app
     client = TestClient(app)
     random.seed(5)

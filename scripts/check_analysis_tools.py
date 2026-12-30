@@ -14,7 +14,7 @@ os.environ['CLADIA_DATA'] = str(scratch / 'data')
 (scratch / 'data/library').mkdir(parents=True)
 (scratch / 'data/.cladia').mkdir(parents=True)
 from Bio import Phylo
-from cladia import config, jobs, library
+from cladia import config, library
 import cladia.tool_plugins.fasttree as owner_fasttree
 import cladia.execution as owner_execution
 import cladia.tool_plugins.iqtree as owner_iqtree
@@ -51,7 +51,10 @@ alignment = library.get_item(j['outputs'][0]['id'])
 assert len(library.alignment_rows(alignment)) == 6
 for program in ['iqtree', 'fasttree']:
     j, work = job(program)
-    (owner_fasttree.run_tree if program == "fasttree" else owner_iqtree.run_tree)(j, work, alignment, program, program, outgroup='s0')
+    if program == 'iqtree':
+        owner_iqtree.run(j, work, 'tree.infer', [alignment], program, outgroup='s0')
+    else:
+        owner_fasttree.run(j, work, 'tree.infer', [alignment], program)
     tree = library.get_item(j['outputs'][0]['id'])
     assert len(Phylo.read(tree['path'], 'newick').get_terminals()) == 6
     if program == 'iqtree':
@@ -69,7 +72,7 @@ for i in range(6):
     rows.append(f'>p{i}\n' + ''.join(aa) + '\n')
 protein_path = work / 'protein.fa'; protein_path.write_text(''.join(rows))
 protein_id = library.add_output(protein_path, 'protein-alignment', kind='alignment')
-owner_iqtree.run_tree(j, work, library.get_item(protein_id), 'iqtree', 'protein-tree', bootstrap=False)
+owner_iqtree.run(j, work, 'tree.infer', [library.get_item(protein_id)], 'protein-tree', bootstrap=False)
 assert 'Best-fit model' in j['log']
 
 # The retained genome-comparison workflow also invokes the upgraded BLAST.

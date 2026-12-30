@@ -1,11 +1,12 @@
-import cladia.execution as owner_execution
 """Generated tool contracts, engine discovery and optional tools."""
+
 from fastapi.testclient import TestClient
 import pytest
 
 from cladia import config, jobs, library
 from cladia.server import app
 from cladia.tool_registry import build_registry
+import cladia.execution as owner_execution
 
 
 @pytest.mark.parametrize("name", ["mafft", "annotate-from-reference", "orfs", "primers",
@@ -108,10 +109,7 @@ def test_an_optional_engine_needs_its_uninstall(tmp_path, caplog):
     assert "install and uninstall" in caplog.text
 
 
-def test_blast_and_download_dispatch_through_registered_engines(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_blast_and_download_dispatch_through_registered_engines(tmp_path, monkeypatch, data_folder):
     source = tmp_path / "query.fasta"
     source.write_text(">query\nACGTACGTACGTACGT\n")
     ids, errors = library.import_paths([source])
@@ -139,11 +137,8 @@ def test_blast_and_download_dispatch_through_registered_engines(tmp_path, monkey
         "operation": "download.search", "inputs": {"accessions": ["bad query"]}}).status_code == 400
 
 
-def test_optional_engine_install_job_controls_visibility(tmp_path, monkeypatch):
+def test_optional_engine_install_job_controls_visibility(tmp_path, monkeypatch, data_folder):
     from cladia import engine_api, tool_registry
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
     tool_registry.invalidate_registry()
     assert not build_registry().enginesFor("assemble.organelle")
     client = TestClient(app)
@@ -212,11 +207,8 @@ def test_failed_optional_install_stays_hidden(tmp_path, monkeypatch):
     assert [e["id"] for e in build_registry().enginesFor("align.new")] == ["mafft"]
 
 
-def test_getorganelle_runner_creates_library_outputs(tmp_path, monkeypatch):
+def test_getorganelle_runner_creates_library_outputs(tmp_path, monkeypatch, data_folder):
     from cladia.tool_plugins import getorganelle
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
     reads = tmp_path / "sample_R1.fastq"
     reads.write_text("@r1\nACGT\n+\nIIII\n")
     workdir = tmp_path / "work"
@@ -254,11 +246,8 @@ def test_getorganelle_runner_creates_library_outputs(tmp_path, monkeypatch):
     assert library.get_item(job["outputs"][0]["id"])["kind"] == "sequence"
 
 
-def test_registered_getorganelle_rejects_uninstalled_database(tmp_path, monkeypatch):
+def test_registered_getorganelle_rejects_uninstalled_database(tmp_path, monkeypatch, data_folder):
     from cladia import tool_registry
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
     tool_registry.save_installed_engine("getorganelle", ["other_pt"])
     tool_registry.invalidate_registry()
     reads = tmp_path / "sample.fastq"
@@ -292,10 +281,7 @@ def test_conda_locks_and_scripts():
     assert script.index("micromamba create") < script.index("echo abc >")  # complete only once .cladia-lock is written
 
 
-def test_registered_align_dispatch(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_align_dispatch(tmp_path, monkeypatch, data_folder):
     source = tmp_path / "pair.fasta"
     source.write_text(">one\nACGT\n>two\nACGA\n")
     ids, errors = library.import_paths([source])
@@ -317,10 +303,7 @@ def test_registered_align_dispatch(tmp_path, monkeypatch):
     assert client.post("/api/tool-registry/run", json=bad).status_code == 400
 
 
-def test_registered_orf_dispatch_keeps_annotation_job_behavior(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_orf_dispatch_keeps_annotation_job_behavior(tmp_path, monkeypatch, data_folder):
     source = tmp_path / "gene.fasta"
     source.write_text(">gene\nATGAAATAG\n")
     ids, errors = library.import_paths([source])
@@ -335,10 +318,7 @@ def test_registered_orf_dispatch_keeps_annotation_job_behavior(tmp_path, monkeyp
     assert captured[0][1]["min_codons"] == 2
 
 
-def test_registered_primer_dispatch(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_primer_dispatch(tmp_path, monkeypatch, data_folder):
     source = tmp_path / "template.fasta"
     source.write_text(">template\n" + "ACGT" * 100 + "\n")
     ids, errors = library.import_paths([source])
@@ -359,10 +339,7 @@ def test_registered_primer_dispatch(tmp_path, monkeypatch):
     assert captured[-1][0] == "pcr" and captured[-1][1]["three_prime"] is None
 
 
-def test_registered_tree_engines_dispatch(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_tree_engines_dispatch(tmp_path, monkeypatch, data_folder):
     source = tmp_path / "alignment.fasta"
     source.write_text(">one\nACG-T\n>two\nACGAT\n>three\nACGGT\n")
     ids, errors = library.import_paths([source])
@@ -385,10 +362,7 @@ def test_registered_tree_engines_dispatch(tmp_path, monkeypatch):
     assert client.post("/api/tool-registry/run", json=body).status_code == 400
 
 
-def test_registered_mapping_dispatch(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_mapping_dispatch(tmp_path, monkeypatch, data_folder):
     reference = tmp_path / "reference.fasta"
     reference.write_text(">reference\nACGTACGT\n")
     ids, errors = library.import_paths([reference])
@@ -406,10 +380,7 @@ def test_registered_mapping_dispatch(tmp_path, monkeypatch):
     assert captured[0][3]["resources"] == ("compute", None)
 
 
-def test_registered_sanger_dispatch(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
-    library.ensure_folders()
+def test_registered_sanger_dispatch(tmp_path, monkeypatch, data_folder):
     reads = tmp_path / "reads.fasta"
     reads.write_text(">sample_F\nACGT\n>sample_R\nACGA\n")
     ids, errors = library.import_paths([reads])

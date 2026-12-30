@@ -3,7 +3,7 @@ import os
 from pathlib import Path
 
 from . import library
-from .genbank import write_whole
+from .files import write_whole
 
 
 class InputError(ValueError):
@@ -38,6 +38,11 @@ def _sequences(ids, items_by_id=None):
                 seen.add(child["id"])
                 result.append(child)
     return result
+
+
+def result_folder(req, items):
+    """Where a request's results go: the folder it names, else its items' own."""
+    return library.result_folder(items, req.folder if "folder" in req.model_fields_set else library.DEFAULT_FOLDER)
 
 
 def write_out(path, data):

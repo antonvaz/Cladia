@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from . import config
-from .genbank import replace_file, write_whole
+from .files import replace_file, write_whole
 
 MAX_VERSIONS = 20          # versions kept per timeline (the oldest go first)
 MAX_BYTES = 300 * 2 ** 20  # and their compressed size at most, per timeline
@@ -77,15 +77,14 @@ def checkpoint_bytes(owner, data):
         write_whole(blob, gzip.compress(data, compresslevel=LEVEL))
     manifest["versions"] = versions[:current + 1] + [{"hash": digest, "time": time.time(), "size": blob.stat().st_size}]
     manifest["current"] = len(manifest["versions"]) - 1
-    _prune(folder, manifest)
+    _prune(manifest)
     _save(folder, manifest)
     if not getattr(_transactions, "depth", 0):
         _collect(folder)
 
 
-def _prune(folder, manifest):
-    """The oldest versions out, past MAX_VERSIONS or MAX_BYTES (never the current one),
-    and blobs no version uses any more."""
+def _prune(manifest):
+    """The oldest versions out, past MAX_VERSIONS or MAX_BYTES (never the current one)."""
     versions = manifest["versions"]
     size = lambda: sum(v.get("size", 0) for v in {v["hash"]: v for v in versions}.values())
     while manifest["current"] > 0 and (len(versions) > MAX_VERSIONS or size() > MAX_BYTES):

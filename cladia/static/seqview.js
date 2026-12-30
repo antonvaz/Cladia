@@ -167,23 +167,6 @@ function fitText(ctx, text, room) {
     return f.parts.reduce((a, b) => (f.strand === 1 ? (b.end > a.end ? b : a) : (b.start < a.start ? b : a)));
   }
 
-  // The keys a wheel event counts with. Smooth-scrolling mice keep sending wheel
-  // events after the wheel was let go; a key released meanwhile must not turn the
-  // rest of that scroll into another action (a zoom into a pan). So within one
-  // continuous scroll (gaps under WHEEL_STREAK ms) released keys still count;
-  // keys pressed take effect at once.
-  const WHEEL_STREAK = 150;
-  let lastWheel = { at: 0, ctrl: false, shift: false };
-  function wheelKeys(e) {
-    const keys = { ctrl: e.ctrlKey, shift: e.shiftKey };
-    if (e.timeStamp - lastWheel.at < WHEEL_STREAK && !keys.ctrl && !keys.shift) {
-      keys.ctrl = lastWheel.ctrl;
-      keys.shift = lastWheel.shift;
-    }
-    lastWheel = { at: e.timeStamp, ...keys };
-    return keys;
-  }
-
   class SeqView {
     constructor(container, options = {}) {
       this.container = container;
@@ -665,20 +648,10 @@ function fitText(ctx, text, room) {
       const middle = this.middleColumn();
       // showing it whole: it stays whole (the side panel opening would cut it otherwise)
       const whole = this.length && !this.circularMap && this.charWidth <= this.minCharWidth() * 1.001;
-      const dpr = window.devicePixelRatio || 1;
       this.width = this.container.clientWidth;
       this.height = this.container.clientHeight;
-      this.canvas.width = Math.round(this.width * dpr);
-      this.canvas.height = Math.round(this.height * dpr);
-      this.canvas.style.width = `${this.width}px`;
-      this.canvas.style.height = `${this.height}px`;
-      this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.namesCanvas.width = Math.round(this.width * dpr);
-      this.namesCanvas.height = Math.round(this.height * dpr);
-      this.namesCanvas.style.width = `${this.width}px`;
-      this.namesCanvas.style.height = `${this.height}px`;
-      this.namesCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      this.dpr = dpr;
+      sizeCanvas(this.canvas, this.width, this.height);
+      this.dpr = sizeCanvas(this.namesCanvas, this.width, this.height);
       this.overview = null;
       this.charWidth = Math.max(this.charWidth, this.minCharWidth());
       if (whole) { this.charWidth = this.minCharWidth(); this.scrollX = -EDGE; }

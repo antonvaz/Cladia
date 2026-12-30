@@ -5,7 +5,6 @@ import shlex
 import subprocess
 import threading
 import time
-from pathlib import Path
 
 from . import config, linux
 
@@ -106,17 +105,3 @@ def catalog(engines, measure=True):
                        "note": spec.get("note", "Tool files; shared Linux dependencies are counted separately." if kind == "linux" else ""),
                        "measurementUnavailable": bool(error)}
     return result
-
-
-def package_size(path):
-    """Extracted package files, excluding separately installed dependencies."""
-    if not Path(path).is_dir():
-        return None
-    total = 0
-    for p in Path(path).rglob("*"):
-        try:
-            if p.is_file() and not p.is_symlink():
-                total += p.stat().st_size
-        except FileNotFoundError:
-            pass  # an uninstall may finish while Settings measures
-    return total

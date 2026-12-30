@@ -2,7 +2,7 @@
 import threading
 import time
 
-from cladia import config, jobs, library
+from cladia import jobs, library
 from cladia.tool_plugins import krait
 
 # what pytrf's command line writes, per search (tsv: seqid start end motif type repeats length [+ extra])
@@ -38,11 +38,8 @@ def _finished(job):
     return job
 
 
-def test_krait_methods_become_repeat_features(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "library")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "library" / ".cladia")
+def test_krait_methods_become_repeat_features(tmp_path, monkeypatch, data_folder):
     monkeypatch.setattr(krait.api, "run_container", _fake_pytrf)
-    library.ensure_folders()
     samples = [("perfect", "AC" * 10 + "GT", {}),
                ("compound", "AC" * 7 + "GGG" + "ATG" * 5 + "TC", {"max_distance": 3}),
                ("imperfect", "AC" * 6 + "AT" + "AC" * 6 + "GT", {}),

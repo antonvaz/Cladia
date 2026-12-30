@@ -1,6 +1,7 @@
 """Tree, comparison, figure and analysis result routes."""
 from .item_inputs import write_out
-from .request_context import _free, _item, plain_json
+from .item_inputs import _item
+from .request_context import _free, plain_json
 import base64
 import re
 from pathlib import Path
@@ -94,7 +95,7 @@ def get_comparison(item_id: str):
     item = _item(item_id)
     if item["kind"] != "comparison":
         raise HTTPException(400, f"{item['label']} is not a genome comparison")
-    return plain_json(library.comparison_data(item))
+    return plain_json(library.item_data(item))
 
 
 class BlockRequest(BaseModel):
@@ -105,7 +106,7 @@ class BlockRequest(BaseModel):
 def extract_block(item_id: str, req: BlockRequest):
     """A block of a comparison as a new alignment."""
     item = _item(item_id)
-    if item["kind"] != "comparison" or not 0 <= req.block < len(library.comparison_data(item)["blocks"]):
+    if item["kind"] != "comparison" or not 0 <= req.block < len(library.item_data(item)["blocks"]):
         raise HTTPException(400, "No such block")
     return {"id": library.extract_block(item, req.block)}
 
@@ -255,7 +256,7 @@ def get_blast(item_id: str):
     item = _item(item_id)
     if item["kind"] != "blast":
         raise HTTPException(400, f"{item['label']} is not BLAST results")
-    return library.blast_data(item)
+    return library.item_data(item)
 
 
 PRIMER_MAX = 60  # bp: longer sequences aren't primers
@@ -281,7 +282,7 @@ def primer_sources():
         if item.get("parent"):
             continue
         if item["kind"] == "primers" and (item.get("mode") or "design") == "design":
-            data = library.primers_data(item)
+            data = library.item_data(item)
             pairs = [{"n": i + 1, "forward": pair["left"]["sequence"], "reverse": pair["right"]["sequence"],
                       "product": pair.get("product_size")}
                      for i, pair in enumerate(data.get("pairs") or [])]
@@ -305,7 +306,7 @@ def get_primers(item_id: str):
     item = _item(item_id)
     if item["kind"] != "primers":
         raise HTTPException(400, f"{item['label']} is not primer results")
-    return library.primers_data(item)
+    return library.item_data(item)
 
 
 class PrimerRowsRequest(BaseModel):
@@ -318,7 +319,7 @@ def primers_sequences(item_id: str, req: PrimerRowsRequest):
     item = _item(item_id)
     if item["kind"] != "primers":
         raise HTTPException(400, f"{item['label']} is not primer results")
-    if (library.primers_data(item).get("mode") or "design") != "design":
+    if (library.item_data(item).get("mode") or "design") != "design":
         raise HTTPException(400, "Only a primer design's pairs can be made into primers")
     made = library.add_primer_sequences(item, req.rows)
     return {"items": [{"id": it["id"], "label": it["label"]} for it in made]}

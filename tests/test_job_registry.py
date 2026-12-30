@@ -1,7 +1,8 @@
-import cladia.tool_plugins.mafft as owner_mafft
 """Engine declarations and internal job kinds cover every scheduled job."""
+
 from cladia import jobs
 from cladia.tool_registry import build_registry
+import cladia.tool_plugins.mafft as owner_mafft
 
 
 def test_scientific_jobs_get_resources_from_engines(monkeypatch):

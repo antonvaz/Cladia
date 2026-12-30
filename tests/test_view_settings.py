@@ -57,7 +57,7 @@ def test_settings_replace_failure_keeps_previous_file(tmp_path, monkeypatch):
     with pytest.raises(OSError, match="disk unavailable"):
         config.save_settings({"tree_layout": {"ladderize": False}})
     assert (tmp_path / "settings.json").read_bytes() == original
-    assert not (tmp_path / "settings.json.tmp").exists()
+    assert not (tmp_path / "settings.json.saving").exists()
 
 
 @pytest.mark.parametrize("value", ["abc", [], {}, True, 1.5])

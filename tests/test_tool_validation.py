@@ -3,15 +3,12 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from cladia import config, library, tool_validation
+from cladia import library, tool_validation
 from cladia.item_inputs import InputError
 
 
 @pytest.fixture
-def private_library(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
+def private_library(tmp_path, data_folder):
     return tmp_path
 
 

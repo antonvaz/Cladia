@@ -2,9 +2,9 @@
 
 An engine module exports ``ENGINE`` and ``run``. It supplies data and a runner,
 never UI markup; a broken one is logged and left out. An optional engine
-(``ENGINE["optional"]``) also has ``install`` and ``uninstall``: it shows in the
-tool dialogs once installed in Settings › Tools, and most download their tool
-from bioconda then (``ENGINE["conda"]``, conda.py).
+(``ENGINE["optional"]``) shows in the tool dialogs once installed in Settings › Tools:
+most download their tool from bioconda then (``ENGINE["conda"]``, conda.py), others
+have their own ``install`` and ``uninstall``.
 """
 from __future__ import annotations
 
@@ -50,6 +50,10 @@ class Registry:
         if not callable(run):
             raise ValueError("Engine has no callable run function")
         self._validate_engine(entry)
+        if entry.get("conda"):  # unless the engine has its own
+            from . import engine_api
+            install = install or (lambda job, workdir, choices: engine_api.conda_setup(job, workdir, entry))
+            uninstall = uninstall or (lambda job, workdir: engine_api.conda_uninstall(job, workdir, entry))
         if entry.get("optional") and not (callable(install) and callable(uninstall)):
             raise ValueError("Optional engine has no callable install and uninstall functions")
         self._register(self.engines, {**entry, "run": run, "install": install, "uninstall": uninstall},

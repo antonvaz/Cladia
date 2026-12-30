@@ -29,7 +29,6 @@ from . import config
 
 ROOT = "/opt/cladia-conda"
 MICROMAMBA = f"{ROOT}/bin/micromamba"
-MICROMAMBA_VERSION = "2.9.0"
 MICROMAMBA_URL = "https://github.com/mamba-org/micromamba-releases/releases/download/2.9.0-0/micromamba-linux-64"
 MICROMAMBA_SHA256 = "366cd9cd8be14df1ab8ed50352a82111082a36686b2d389fdb79a92c3fafb3e3"
 CHANNELS = "--override-channels -c conda-forge -c bioconda"

@@ -58,8 +58,8 @@ node scripts/test_tree_ui.cjs
 
 If Playwright is installed outside the normal Node module search path, set
 `NODE_PATH` to its containing `node_modules` directory. The browser scripts
-start private servers and temporary libraries; they do not connect to your
-running app. Read a script before running it: tool-specific checks can build or
+start private servers and temporary libraries (`scripts/ui_check.cjs`, which they
+share); they do not connect to your running app. Read a script before running it: tool-specific checks can build or
 run native tools. Relevant checks include:
 
 | Area | Script |
@@ -88,6 +88,7 @@ run native tools. Relevant checks include:
 | `cladia/tool_registry.py`, `cladia/tool_jobs.py`, `cladia/tool_validation.py` | Operation definitions, input preparation and validation |
 | `cladia/tool_plugins/` | Engines (built-in and optional) and their scientific workflows; `locks/` the optional tools' bioconda lock files |
 | `cladia/engine_api.py` | Public host services available to engines |
+| `cladia/files.py` | Writing, replacing and deleting files safely |
 | `cladia/conda.py`, `cladia/tool_install.py`, `scripts/make_conda_lock.py` | Optional tools: download from bioconda, install, update, uninstall; making lock files |
 | `cladia/linux.py`, `containers/` | Managed Linux environments and tool installation |
 | `cladia/static/` | Application UI (including `app-folders.js` for navigation), dedicated viewers and figure editors |

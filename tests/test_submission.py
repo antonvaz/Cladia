@@ -33,15 +33,12 @@ def test_table():
     assert "\t\t\tnote\tok" in t
 
 
-def test_endpoints_on_a_real_genome(tmp_path, monkeypatch):
+def test_endpoints_on_a_real_genome(tmp_path, data_folder):
     from pathlib import Path
 
     from fastapi.testclient import TestClient
 
-    from cladia import config, genbank, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+    from cladia import library
     from cladia.server import app
     client = TestClient(app)
     text = (Path(__file__).parent / "data" / "synthetic_mt.gb").read_text()
@@ -59,7 +56,6 @@ def test_endpoints_on_a_real_genome(tmp_path, monkeypatch):
 
 
 def test_validate_job_logs_the_report(tmp_path, monkeypatch):
-    from cladia import jobs
     monkeypatch.setattr(owner_execution, "ensure_tools_image", lambda job: None)
     monkeypatch.setattr(owner_execution, "ensure_image", lambda job, image: None)
 

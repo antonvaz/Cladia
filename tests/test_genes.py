@@ -1,24 +1,13 @@
 """Extracting a gene from many genomes, translating to protein, restriction sites."""
 
-import pytest
 from Bio.Seq import Seq
 from Bio.SeqFeature import CompoundLocation, SeqFeature, SimpleLocation
 from Bio.SeqRecord import SeqRecord
-from fastapi.testclient import TestClient
 
-from cladia import config, enzymes, library
-from cladia.server import app
+from cladia import enzymes, library
 
 CDS = "ATGTGATTTGCATAA"  # M W F A * with code 4 (TGA = W)
 REVERSED = str(Seq(CDS).reverse_complement())
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / ".cladia")
-    library.ensure_folders()
-    return TestClient(app)
 
 
 def feature(start, end, strand=1, kind="CDS", **q):

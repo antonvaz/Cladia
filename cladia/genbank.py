@@ -10,9 +10,7 @@ file when saving, so a round trip only changes what was edited.
 """
 
 import codecs
-import os
 import re
-import time
 from io import StringIO
 from pathlib import Path
 
@@ -23,6 +21,7 @@ from Bio.SeqFeature import AfterPosition, BeforePosition, CompoundLocation, SeqF
 from Bio.SeqRecord import SeqRecord
 
 from . import tracks
+from .files import write_whole
 
 GENBANK_EXT = {".gb", ".gbk", ".genbank", ".gbff", ".gpff"}  # (library files are .gb or .fasta)
 
@@ -487,37 +486,6 @@ def write_record(record, path):
     Atomic: a crash mid-save never leaves a half-written file.
     """
     write_whole(path, records_text(record, file_format(path)))
-
-
-def when_free(action):
-    """Runs a file action, retrying for ~2 s while Windows says the file is in use
-    (another request still reading it, e.g. a list being opened while deleted)."""
-    for attempt in range(40):
-        try:
-            return action()
-        except PermissionError:
-            if attempt == 39:
-                raise
-            time.sleep(0.05)
-
-
-def replace_file(new, target):
-    when_free(lambda: Path(new).replace(target))
-
-
-def write_whole(path, data):
-    """Text or bytes into a file, whole or not at all: written beside it, on the disk
-    (a power cut can otherwise leave the new name with nothing in it), then swapped in."""
-    path = Path(path)
-    staging = path.with_name(path.name + ".saving")
-    try:
-        with open(staging, "wb") as f:
-            f.write(data.encode("utf-8") if isinstance(data, str) else data)
-            f.flush()
-            os.fsync(f.fileno())
-        replace_file(staging, path)
-    finally:
-        staging.unlink(missing_ok=True)
 
 
 def records_text(records, fmt):

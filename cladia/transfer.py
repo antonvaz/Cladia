@@ -140,7 +140,7 @@ def transfer(reference, target, circular, hits, lengths, limit, existing=(), cod
                     continue
                 key = (f.type, tuple((l["start"], l["end"]) for l in locations))
                 # the same place again (the circle's second copy, a cut-off hit at its end)
-                spans = _spans(locations, target_length)
+                spans = feature_spans(locations, target_length)
                 if key in seen or any(_overlap(spans, other) for other in taken):
                     continue
                 if any(same_feature((f.type, strand, spans), e) for e in existing):  # the target has it already
@@ -350,7 +350,7 @@ def record_facts(feature):
     return feature.type, -1 if parts[0].strand == -1 else 1, [(int(p.start), int(p.end) - 1) for p in parts]
 
 
-def _spans(locations, length):
+def feature_spans(locations, length):
     """Editor locations as plain (start, end) ranges; parts across the origin split."""
     spans = []
     for l in locations:

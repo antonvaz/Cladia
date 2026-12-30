@@ -1,5 +1,3 @@
-import cladia.execution as owner_execution
-import cladia.tool_plugins.reference_annotation as owner_reference_annotation
 """GFF3 export, annotating from a reference (placement logic), saving a rerooted tree."""
 
 from Bio import Phylo
@@ -10,6 +8,8 @@ import shutil
 from io import StringIO
 
 from cladia import gff, library, transfer
+import cladia.execution as owner_execution
+import cladia.tool_plugins.reference_annotation as owner_reference_annotation
 
 
 def _record():
@@ -129,13 +129,9 @@ def test_transfer_skips_existing():
     assert not transfer.same_feature(("gene", 1, [(10, 75)]), ("CDS", 1, [(10, 75)]))
 
 
-def test_reference_job(tmp_path, monkeypatch):
+def test_reference_job(tmp_path, monkeypatch, data_folder):
     """The job with BLAST replaced: features land on the new item, translated."""
-    from cladia import config, jobs
     from cladia.genbank import write_record
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / ".cladia")
-    library.ensure_folders()
     ref = SeqRecord(Seq("ATGAAACCCGGGTAA" + "T" * 30), id="ref", name="ref", annotations={"molecule_type": "DNA"})
     ref.features = [SeqFeature(SimpleLocation(0, 15, strand=1), type="CDS",
                                qualifiers={"gene": ["abc"], "transl_table": ["11"], "translation": ["MKPG"]})]
@@ -175,10 +171,10 @@ def test_reference_job(tmp_path, monkeypatch):
 
 # ── Trees ────────────────────────────────────────────────────────────────
 
-def test_reroot_keeps_supports_on_their_branches(tmp_path):
+def test_reroot_keeps_supports_on_their_branches(tmp_path, data_folder):
     path = tmp_path / "t.nwk"
     path.write_text("((A:0.1,B:0.2)91:0.05,(C:0.1,(D:0.1,E:0.1)77:0.03)85:0.04,F:0.3);\n")
-    library.reroot_tree({"path": str(path)}, ["A", "B"])
+    library.reroot_tree({"id": "t", "path": str(path)}, ["A", "B"])
     tree = Phylo.read(StringIO(path.read_text()), "newick")
     root = tree.root
     assert len(root.clades) == 2 and [c.branch_length for c in root.clades] == [0.025, 0.025]
@@ -247,16 +243,8 @@ def test_gff3_phase_becomes_codon_start():
     assert f["qualifiers"]["codon_start"] == ["3"]
 
 
-def _library(tmp_path, monkeypatch):
-    from cladia import config
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-
-
-def test_import_annotations(tmp_path, monkeypatch):
+def test_import_annotations(tmp_path, data_folder):
     from cladia.genbank import write_record
-    _library(tmp_path, monkeypatch)
     rec = SeqRecord(Seq("ACGT" * 30), id="NC_000001.1", name="NC_000001",
                     annotations={"molecule_type": "DNA", "topology": "circular", "accessions": ["NC_000001"]})
     write_record(rec, tmp_path / "mine.gb")
@@ -276,8 +264,7 @@ def test_import_annotations(tmp_path, monkeypatch):
     assert [r["added"] for r in results] == [1] and errors == ["other: no sequence in Cladia has this name"]
 
 
-def test_gff3_with_fasta_imports_sequences(tmp_path, monkeypatch):
-    _library(tmp_path, monkeypatch)
+def test_gff3_with_fasta_imports_sequences(tmp_path, data_folder):
     (tmp_path / "ann.gff3").write_text(GFF.replace("\t125\t", "\t118\t") + "##FASTA\n>chr1\n" + "ACGT" * 30 + "\n")
     (new,), errors = library.import_paths([tmp_path / "ann.gff3"])
     item = library.get_item(new)

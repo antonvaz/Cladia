@@ -1,4 +1,3 @@
-import cladia.tool_plugins.sanger as owner_sanger
 """Sanger reads: .ab1 import, quality trimming, the trace beside the sequence.
 
 read_qual.ab1 and read_noqual.ab1 are synthetic traces (tests/make_test_data.py):
@@ -9,22 +8,12 @@ import base64
 import shutil
 from pathlib import Path
 
-import pytest
-from fastapi.testclient import TestClient
 
-from cladia import config, library, sanger
+from cladia import library, sanger
 from cladia.genbank import read_records
+import cladia.tool_plugins.sanger as owner_sanger
 
 DATA = Path(__file__).parent / "data"
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-    from cladia.server import app
-    return TestClient(app)
 
 
 def test_read_and_trim():

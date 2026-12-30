@@ -17,9 +17,12 @@ ENGINE = {
     "id": "clipkit", "label": "ClipKIT", "order": 20,
     "blurb": "Trim columns while keeping the phylogenetically informative ones.",
     "supports": ["align.trim"], "optional": True, "lane": "compute", "cores": 1, "jobKind": "clipkit",
-    "conda": {"version": VERSION, "spec": "clipkit=2.14.0"},
+    "conda": {"version": VERSION, "spec": "clipkit=2.14.0",
+              "check": ["clipkit", "--version"], "answer": f"clipkit {VERSION}"},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/clipkit-*"],
                 "estimateBytes": 291_000_000},
+    "citations": [("ClipKIT", "Steenwyk et al. (2020), PLOS Biology 18:e3001007",
+                   "https://doi.org/10.1371/journal.pbio.3001007")],
     "options": [
         {"key": "mode", "label": "Mode", "type": "choice", "default": "smart-gap",
          "choices": [{"value": key, "label": label} for key, label in MODES.items()]},
@@ -27,24 +30,6 @@ ENGINE = {
          "min": 0, "max": 1, "visibleWhen": {"key": "mode", "values": ["gappy"]}},
     ],
 }
-CITATIONS = [{"tool": "ClipKIT", "reference": "Steenwyk et al. (2020), PLOS Biology 18:e3001007",
-              "url": "https://doi.org/10.1371/journal.pbio.3001007"}]
-
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _version(job, workdir):
-    text = api.run_container(job, api.tools_image(), api.conda_command(ENGINE, ["clipkit", "--version"]), workdir)
-    if f"clipkit {VERSION}" not in text:
-        raise RuntimeError(f"Expected ClipKIT {VERSION}, got {text.strip()[:80]!r}; reinstall it in Settings › Tools")
-    api.record_tool(job, "ClipKIT", VERSION, CITATIONS)
 
 
 def run(job, workdir, operation, items, output, add_to=None, mode="smart-gap", gaps=0.9):
@@ -56,11 +41,11 @@ def run(job, workdir, operation, items, output, add_to=None, mode="smart-gap", g
     records, rows = api.alignment_from_item(items[0])
     before = len(records[0].seq)
     api.write_fasta(records, workdir / "input.fa")
-    _version(job, workdir)
+    api.check_version(job, ENGINE, workdir)
     args = ["clipkit", "/data/input.fa", "-o", "/data/trimmed.fa", "-of", "fasta", "-m", mode]
     if mode == "gappy":
         args += ["-g", f"{gaps:g}"]
-    api.run_container(job, api.tools_image(), api.conda_command(ENGINE, args), workdir)
+    api.conda_run(job, ENGINE, args, workdir)
     trimmed = api.alignment_back(workdir / "trimmed.fa", rows, program="ClipKIT")
     after = len(trimmed[0].seq)
     if not after:

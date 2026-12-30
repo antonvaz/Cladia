@@ -7,14 +7,11 @@ from Bio import SeqIO
 from Bio.Seq import Seq
 from Bio.SeqRecord import SeqRecord
 
-from cladia import config, library
+from cladia import library
 
 
 @pytest.fixture
-def named_library(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path)
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / ".cladia")
-    library.ensure_folders()
+def named_library(data_folder):
     library.add_folder("Parent")
     library.add_folder("Child", "Parent")
 

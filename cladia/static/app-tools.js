@@ -102,6 +102,29 @@ function openTool(name) { return openRegisteredCategory(name); }
 //     actions: [{label(n), title, enabled(n), run()}] }
 // The BLAST and primer result tables live in resultview.js.
 
+function downloadFile(filename, blob) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+// A name as a file name
+const fileName = (name) => name.replace(/[\\/:*?"<>|\s]+/g, "_");
+
+// Rows of cells as text: tab-separated (Copy, pastes into Excel) or CSV
+function delimited(rows, sep) {
+  const cell = (v) => (sep === "," && /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""));
+  return rows.map((row) => row.map(cell).join(sep)).join("\n") + "\n";
+}
+
+// What a table's Copy button does
+async function copyTableText(text, what = "Table") {
+  try { await navigator.clipboard.writeText(text); } catch (e) { return toast("Couldn't copy", true); }
+  toast(`${what} copied: paste ${what.endsWith("s") ? "them" : "it"} into Excel`);
+}
+
 // A text file: the Save dialog in the app window, a download in a browser
 async function saveTextFile(filename, text, type) {
   if (inPywebview()) {
@@ -110,11 +133,7 @@ async function saveTextFile(filename, text, type) {
     await api("POST", "/api/write", { path, text });
     toast(`Saved ${path}`);
   } else {
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(new Blob([text], { type }));
-    link.download = filename;
-    link.click();
-    URL.revokeObjectURL(link.href);
+    downloadFile(filename, new Blob([text], { type }));
   }
 }
 
@@ -343,7 +362,7 @@ function renderFigureBack() {
 }
 // SVG and PDF are vector; PNG and TIFF the page drawn at the dpi chosen
 async function exportFigure(format, { svg, png, dpi }) {
-  const name = figureShown.item.name.replace(/[\\/:*?"<>|\s]+/g, "_");
+  const name = fileName(figureShown.item.name);
   const filename = `${name}.${format === "tiff" ? "tif" : format}`;
   try {
     if (inPywebview()) {
@@ -354,11 +373,7 @@ async function exportFigure(format, { svg, png, dpi }) {
     } else {
       const { data } = await api("POST", "/api/figure/export", { format, svg, png, dpi });
       const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([bytes], { type: { svg: "image/svg+xml", pdf: "application/pdf", png: "image/png", tiff: "image/tiff" }[format] }));
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      downloadFile(filename, new Blob([bytes], { type: { svg: "image/svg+xml", pdf: "application/pdf", png: "image/png", tiff: "image/tiff" }[format] }));
       toast(`Exported ${filename}`);
     }
   } catch (e) {
@@ -1009,19 +1024,25 @@ async function redrawTree(id) {
   await showTree(itemById(id));
 }
 
-function openTreeMenu(e, node) {
-  const view = treeView, it = treeShown.item;
-  const names = view.tipNames(node.index);
-  const copyNames = view.selectedTipNames();
-  const what = node.tip ? `“${node.name}”` : `this clade (${node.tips} tips)`;
-  const removing = tipsToRemove(node);
-  const can = treeEditable();
-  showMenu(e, [
+// A menu's entries that change the tree (Curate ▾ and the right click); node: null when none is chosen
+function treeEditEntries(node, removing, clade) {
+  const it = treeShown.item, can = treeEditable();
+  return [
     { heading: can ? "Edit (saved at once)" : "Edit" },
     !can && !viewIds && ["Unlock to edit", () => setTreeEditMode(true)],
-    [node.root ? "Reroot (this is the root)" : `Reroot on ${what}`, () => rerootTree(it, names), !can || node.root],
-    [removing.length === 1 ? `Remove the tip “${removing[0]}”` : `Remove the ${removing.length} selected tips`,
-      () => pruneTree(it, removing), !can || (node.root && !view.selectedTipNames().length)],
+    !node ? ["Reroot (select a clade or tip first)", null, true]
+      : [node.root ? "Reroot (this is the root)" : `Reroot on ${node.tip ? `“${node.name}”` : `${clade} (${node.tips} tips)`}`,
+        () => rerootTree(it, treeView.tipNames(node.index)), !can || node.root],
+    !removing.length ? ["Remove tips (select them first)", null, true]
+      : [removing.length === 1 ? `Remove the tip “${removing[0]}”` : `Remove the ${removing.length} selected tips`,
+        () => pruneTree(it, removing), !can],
+  ];
+}
+
+function openTreeMenu(e, node) {
+  const view = treeView, copyNames = view.selectedTipNames();
+  showMenu(e, [
+    ...treeEditEntries(node, node.root && !copyNames.length ? [] : tipsToRemove(node), "this clade"),
     node.tip ? null : [node.collapsed ? "Expand this clade" : "Collapse this clade", () => view.toggleCollapse(node.index), node.root],
     [copyNames.length === 1 ? "Copy the name" : `Copy the ${copyNames.length} selected tip names`, () => copyNodeNames(copyNames)],
   ]);
@@ -1105,7 +1126,7 @@ async function runExport(form, event) {
   const fmt = form.format.value;
   const base = chosen.length === 1 ? chosen[0].name : "sequences";
   const ending = { genbank: ".gb", fasta: ".fasta", gff3: ".gff3", gff3fasta: ".gff3", nexus: ".nex", phylip: ".phy", protein: "_proteins.fasta", newick: ".nwk", bam: ".bam", gfa: ".gfa", vcf: ".vcf" }[fmt];
-  const filename = base.replace(/[\\/:*?"<>|\s]+/g, "_") + ending;
+  const filename = fileName(base) + ending;
   const ids = chosen.map((it) => it.id);
   const codes = codeChoices;  // proteins use the genetic code picked in the Code menu, if any
   const error = form.querySelector(".error");
@@ -1119,11 +1140,7 @@ async function runExport(form, event) {
       window.location.href = `/api/mapping/${ids[0]}/bam`;
     } else {  // browser: the file is downloaded
       const { text } = await api("POST", "/api/export", { ids, format: fmt, codes });
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
-      link.download = filename;
-      link.click();
-      URL.revokeObjectURL(link.href);
+      downloadFile(filename, new Blob([text], { type: "text/plain" }));
       toast(`Exported ${filename}`);
     }
     form.closest("dialog").close();

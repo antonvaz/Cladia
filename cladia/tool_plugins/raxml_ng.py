@@ -14,9 +14,12 @@ ENGINE = {
     "id": "raxml_ng", "label": "RAxML-NG", "order": 15,
     "blurb": "Maximum likelihood with standard (Felsenstein) bootstrap support.",
     "supports": ["tree.build"], "optional": True, "lane": "compute", "cores": None, "jobKind": "raxml",
-    "conda": {"version": VERSION, "spec": "raxml-ng=2.0.4"},
+    "conda": {"version": VERSION, "spec": "raxml-ng=2.0.4",
+              "check": ["raxml-ng", "--version"], "answer": f"RAxML-NG v. {VERSION}"},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/raxml_ng-*"],
                 "estimateBytes": 161_000_000},
+    "citations": [("RAxML-NG", "Kozlov et al. (2019), Bioinformatics 35:4453",
+                   "https://doi.org/10.1093/bioinformatics/btz305")],
     "options": [
         {"key": "model", "label": "Model", "type": "text", "default": "auto",
          "help": "auto: GTR+G for DNA, LG+G for proteins; or a model such as GTR+I+G4, HKY+G or WAG+G."},
@@ -26,25 +29,6 @@ ENGINE = {
          "choices": [{"value": "", "label": "None (unrooted)"}], "choicesFrom": {"slot": "alignment", "kind": "alignment_rows"}},
     ],
 }
-CITATIONS = [{"tool": "RAxML-NG", "reference": "Kozlov et al. (2019), Bioinformatics 35:4453",
-              "url": "https://doi.org/10.1093/bioinformatics/btz305"}]
-
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _version(job, workdir):
-    text = api.run_container(job, api.tools_image(), api.conda_command(ENGINE, ["raxml-ng", "--version"]), workdir)
-    found = re.search(r"RAxML-NG v\. (\S+)", text)
-    if not found or found.group(1) != VERSION:
-        raise RuntimeError(f"Expected RAxML-NG {VERSION}, got {text.strip()[:80]!r}; reinstall it in Settings › Tools")
-    api.record_tool(job, "RAxML-NG", VERSION, CITATIONS)
 
 
 def _watch(text, progress):
@@ -63,7 +47,7 @@ def _watch(text, progress):
     return None
 
 
-def run(job, workdir, operation, items, output, add_to=None, model="auto", bootstrap=100, outgroup="", program=None):
+def run(job, workdir, operation, items, output, add_to=None, model="auto", bootstrap=100, outgroup=""):
     if operation != "tree.build" or len(items) != 1:
         raise ValueError("RAxML-NG builds a tree from one alignment")
     if not isinstance(bootstrap, int) or isinstance(bootstrap, bool) or not 0 <= bootstrap <= 10000:
@@ -77,7 +61,7 @@ def run(job, workdir, operation, items, output, add_to=None, model="auto", boots
         model = "LG+G" if protein else "GTR+G"
     api.write_fasta(records, workdir / "aln.fasta")
     api.steps(job, "Searching trees", *(["Bootstrapping"] if bootstrap else []), "Finishing")
-    _version(job, workdir)
+    api.check_version(job, ENGINE, workdir)
     job["log"] += f"Model {model}; {bootstrap or 'no'} bootstrap replicates\n"
     args = ["raxml-ng", "--all" if bootstrap else "--search", "--msa", "/data/aln.fasta", "--model", model,
             "--prefix", "/data/run", "--seed", "1", "--threads", f"auto{{{max(1, int(job.get('cores') or 1))}}}"]
@@ -87,7 +71,7 @@ def run(job, workdir, operation, items, output, add_to=None, model="auto", boots
         args += ["--outgroup", renamed.get(outgroup, outgroup)]
     job["live_log"] = str(workdir / "run.raxml.log")
     api.watch_log(job, workdir / "run.raxml.log", _watch)
-    api.run_container(job, api.tools_image(), api.conda_command(ENGINE, args), workdir)
+    api.conda_run(job, ENGINE, args, workdir)
     api.step(job, len(job["progress"]["steps"]) - 1)
     tree = workdir / ("run.raxml.support" if bootstrap else "run.raxml.bestTree")
     (workdir / "tree.nwk").write_text(tree.read_text(encoding="utf-8").strip() + "\n", encoding="utf-8")

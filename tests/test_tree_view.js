@@ -7,6 +7,7 @@ const ctx = new Proxy({font: '12px sans-serif', measureText(text) {
 const canvas = {style: {}, addEventListener() {}, getContext: () => ctx};
 const sandbox = {window: {devicePixelRatio: 1}, document: {createElement: () => canvas},
   ResizeObserver: class {observe() {}}};
+vm.runInNewContext(fs.readFileSync('cladia/static/canvas.js', 'utf8'), sandbox);
 vm.runInNewContext(fs.readFileSync('cladia/static/treeview.js', 'utf8'), sandbox);
 const long = 'Selected_species_with_a_long_tip_label';
 function make() {

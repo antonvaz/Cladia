@@ -5,14 +5,15 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from cladia import engine_api
 from cladia.tool_registry import PLUGIN_DIR
 
 
 def test_plugin_import_boundary():
     violations = []
-    paths = [*Path(PLUGIN_DIR).rglob("*.py"), *(Path(__file__).resolve().parents[1] / "plugins").rglob("*.py")]
-    for path in sorted(paths):
+    for path in sorted(Path(PLUGIN_DIR).rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         aliases = set()
         for node in ast.walk(tree):
@@ -46,7 +47,6 @@ def test_explicit_public_host_services():
                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
     assert len(definitions) == len(set(definitions)), "A host API definition is shadowed"
     assert len(engine_api.__all__) == len(set(engine_api.__all__))
-    assert not hasattr(engine_api, "_forward")
     assert not any(name.endswith("_job") for name in engine_api.__all__)
     for name in engine_api.__all__:
         assert not name.startswith("_") and hasattr(engine_api, name)
@@ -73,7 +73,6 @@ def test_checked_execution_contract(monkeypatch, tmp_path):
     assert engine_api.run_container(job, "image", ["program"], tmp_path) == "result"
     assert "diagnostic" in job["log"]
     monkeypatch.setattr(execution, "run_container", lambda *args, **kwargs: (2, "", "failed", ["program"]))
-    import pytest
     with pytest.raises(RuntimeError, match="exited with code 2"):
         engine_api.run_container(job, "image", ["program"], tmp_path)
 
@@ -84,11 +83,8 @@ def test_settings_access_is_published(monkeypatch):
     assert engine_api.tool_setting("example", "credential") == "configured"
 
 
-def test_new_engine_can_publish_without_scheduler_changes(tmp_path, monkeypatch):
+def test_new_engine_can_publish_without_scheduler_changes(data_folder):
     from cladia import config, jobs, library
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "data")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "data" / ".cladia")
-    library.ensure_folders()
     namespace = {}
     exec('''from cladia import engine_api as api
 def run(job, workdir):

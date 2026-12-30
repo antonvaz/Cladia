@@ -1,10 +1,12 @@
 """Shared window context, edit locks and library action history."""
-from .item_inputs import InputError, _item_in, _item, _sequences
 import time
 from contextvars import ContextVar
+
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+
 from . import action_delete, library
+from .item_inputs import InputError
 
 
 def plain_json(data, headers=None):
@@ -15,10 +17,6 @@ def plain_json(data, headers=None):
 
 class ResultDestination(BaseModel):
     folder: str | None = None  # omitted: common source folder; null: Library root
-
-
-def _result_folder(req, items):
-    return library.result_folder(items, req.folder if "folder" in req.model_fields_set else library.DEFAULT_FOLDER)
 
 
 LOCK_SECONDS = 90  # the page renews every 5 s, but once a minute when its window has been hidden a while

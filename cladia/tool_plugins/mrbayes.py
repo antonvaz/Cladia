@@ -23,9 +23,12 @@ ENGINE = {
     "id": "mrbayes", "label": "MrBayes", "order": 30,
     "blurb": "Bayesian inference: a consensus tree with posterior probabilities. Runs can take hours.",
     "supports": ["tree.build"], "optional": True, "lane": "compute", "cores": 1, "jobKind": "mrbayes",
-    "conda": {"version": VERSION, "spec": "mrbayes=3.2.9"},
+    "conda": {"version": VERSION, "spec": "mrbayes=3.2.9",
+              "check": ["bash", "-c", "echo 'begin mrbayes; quit; end;' > /data/version.nex && mb /data/version.nex"], "answer": VERSION},
     "storage": {"kind": "linux", "environment": "tools", "paths": ["/opt/cladia-conda/envs/mrbayes-*"],
                 "estimateBytes": 561_000_000},
+    "citations": [("MrBayes", "Ronquist et al. (2012), Systematic Biology 61:539",
+                   "https://doi.org/10.1093/sysbio/sys029")],
     "options": [
         {"key": "model", "label": "DNA model", "type": "choice", "default": "gtr_ig",
          "choices": [{"value": key, "label": label} for key, (label, _) in MODELS.items()],
@@ -43,26 +46,6 @@ ENGINE = {
          "max": 90, "advanced": True},
     ],
 }
-CITATIONS = [{"tool": "MrBayes", "reference": "Ronquist et al. (2012), Systematic Biology 61:539",
-              "url": "https://doi.org/10.1093/sysbio/sys029"}]
-
-
-def install(job, workdir, choices):
-    api.conda_install(job, workdir, ENGINE)
-    _version(job, workdir)
-
-
-def uninstall(job, workdir):
-    api.conda_uninstall(job, workdir, ENGINE)
-
-
-def _version(job, workdir):
-    (workdir / "version.nex").write_text("begin mrbayes; quit; end;\n", encoding="utf-8")
-    text = api.run_container(job, api.tools_image(), api.conda_command(ENGINE, ["mb", "/data/version.nex"]), workdir)
-    found = re.search(r"MrBayes\s+v?(\d+\.\d+\.\d+)", text)
-    if not found or found.group(1) != VERSION:
-        raise RuntimeError(f"Expected MrBayes {VERSION}, got {text.strip()[:80]!r}; reinstall it in Settings › Tools")
-    api.record_tool(job, "MrBayes", found.group(1), CITATIONS)
 
 
 def block(model, protein, generations, sample_every, runs, chains, burnin, outgroup=None):
@@ -91,7 +74,7 @@ def _watch(text, progress):
 
 
 def run(job, workdir, operation, items, output, add_to=None, model="gtr_ig", generations=1_000_000,
-        outgroup="", sample_every=1000, runs=2, chains=4, burnin=25, program=None):
+        outgroup="", sample_every=1000, runs=2, chains=4, burnin=25):
     if operation != "tree.build" or len(items) != 1:
         raise ValueError("MrBayes builds a tree from one alignment")
     if model not in MODELS:
@@ -113,7 +96,7 @@ def run(job, workdir, operation, items, output, add_to=None, model="gtr_ig", gen
                    f"{runs} runs of {chains} chains, a sample every {sample_every:,}, {burnin} % burn-in\n")
     api.steps(job, "Sampling trees", "Summarising")
     job["progress"]["generations"] = generations
-    _version(job, workdir)
+    api.check_version(job, ENGINE, workdir)
     job["live_log"] = str(workdir / "run.log")
     api.tool_watched(job, api.conda_command(ENGINE, ["mb", "/data/aln.nex"]), workdir, _watch, stdout=True)
     log = (workdir / "run.log").read_text(encoding="utf-8", errors="replace")

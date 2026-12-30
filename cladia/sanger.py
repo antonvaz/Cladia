@@ -156,7 +156,7 @@ def assemble(reads):
             longest[k] = max(longest[k], len(before[k]))
         pieces.append((before, at))
 
-    def row(before, at, first=False):
+    def row(before, at):
         out = []
         for k in range(n + 1):
             # before the first base, inserted letters sit against it (gaps on the left); elsewhere after the base before

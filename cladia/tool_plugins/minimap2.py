@@ -76,7 +76,7 @@ def map_reads(job, workdir, reference, groups, output, min_depth=3, min_mapq=0, 
     record = api.records(reference)[0]
     seq = str(record.seq)
     circular = record.annotations.get("topology") == "circular"
-    folders, inside = api.mapping_mounts_for(groups)
+    folders, inside = api.read_mounts(groups)
     extending = bool(extend_rounds) and not circular
     # the stages map.sh announces in run.log (_watch_map), after the extension rounds
     api.steps(job, *(["Extending ends"] if extending else []), *(f"Mapping {g['name']}" for g in groups),

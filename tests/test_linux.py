@@ -225,6 +225,7 @@ def test_wsl_setup_checks_distribution_listing_even_if_version_succeeds(monkeypa
     listing = result(1, out=detail)
     monkeypatch.setattr(linux, "wsl", lambda command, *args, **kw:
                         result(out="Versión de WSL: 2.6.3") if command == "--version" else listing)
+    monkeypatch.setattr(linux, "_virtualization_off", lambda: False)
 
     assert wsl_setup.main() == 2
     output = capsys.readouterr().out

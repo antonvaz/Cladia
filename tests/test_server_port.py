@@ -2,6 +2,7 @@
 
 import socket
 
+import pytest
 from fastapi.testclient import TestClient
 
 from cladia import __main__ as main
@@ -26,11 +27,11 @@ def test_page_files_are_checked_for_changes():
         assert client.get(path).headers["cache-control"] == "no-cache"
 
 
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")  # uvicorn exits its thread
 def test_a_failed_start_is_shown_in_the_window(tmp_path, monkeypatch, capsys):
     import socket
     import threading
     from types import SimpleNamespace
-    import pytest
     from cladia import __main__ as app
     with socket.socket() as taken:  # the port is in use: the server ends instead of being waited for
         taken.bind(("127.0.0.1", 0))

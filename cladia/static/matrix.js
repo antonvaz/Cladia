@@ -146,29 +146,19 @@ function matrixTip(e) {
       `${(cmp - sm).toLocaleString()} different of ${cmp.toLocaleString()} positions compared`;
 }
 
-// The matrix as text: tab-separated (Copy, pastes into Excel) or CSV
 function matrixText(sep) {
-  const cell = (v) => (sep === "," && /[",\n]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v));
-  const lines = [["", ...matrix.names].map(cell).join(sep)];
-  matrix.names.forEach((name, i) => {
-    const row = matrix.names.map((_, j) => {
-      if (i === j) return matrixShows === "identity" ? "100" : "0";
-      const v = matrixValue(i, j);
-      return v === null ? "" : matrixShows === "identity" ? v.toFixed(2) : String(v);
-    });
-    lines.push([cell(name), ...row].join(sep));
-  });
-  return lines.join("\n") + "\n";
+  const cell = (i, j) => {
+    if (i === j) return matrixShows === "identity" ? "100" : "0";
+    const v = matrixValue(i, j);
+    return v === null ? "" : matrixShows === "identity" ? v.toFixed(2) : v;
+  };
+  return delimited([["", ...matrix.names], ...matrix.names.map((name, i) => [name, ...matrix.names.map((_, j) => cell(i, j))])], sep);
 }
 
-async function copyMatrix() {
-  if (!matrix) return;
-  try { await navigator.clipboard.writeText(matrixText("\t")); } catch (e) { return toast("Couldn't copy", true); }
-  toast("Matrix copied: paste it into Excel");
-}
+const copyMatrix = () => matrix && copyTableText(matrixText("\t"), "Matrix");
 
 async function exportMatrix() {
   if (!matrix) return;
-  const base = (seqShown.items[0].name || "alignment").replace(/[\\/:*?"<>|\s]+/g, "_");
+  const base = fileName(seqShown.items[0].name || "alignment");
   saveTextFile(`${base}_${matrixShows === "identity" ? "identity" : "differences"}.csv`, matrixText(","), "text/csv");
 }

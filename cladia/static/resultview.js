@@ -242,21 +242,14 @@ async function addPrimerSequences() {
   } catch (e) { toast(e.message, true); }
 }
 
-
 function tableText(sep) {
-  const { spec } = tableView;
-  const cell = (v) => (sep === "," && /[",\n]/.test(String(v)) ? `"${String(v).replace(/"/g, '""')}"` : String(v ?? ""));
-  const lines = [spec.columns.map((c) => c.title).join(sep)];
-  for (const { row } of tableRows()) lines.push(spec.columns.map((c) => cell(c.raw(row))).join(sep));
-  return lines.join("\n") + "\n";
+  const { columns } = tableView.spec;
+  return delimited([columns.map((c) => c.title), ...tableRows().map(({ row }) => columns.map((c) => c.raw(row)))], sep);
 }
 
-async function copyTable() {
-  try { await navigator.clipboard.writeText(tableText("\t")); } catch (e) { return toast("Couldn't copy", true); }
-  toast("Table copied: paste it into Excel");
-}
+const copyTable = () => copyTableText(tableText("\t"));
 
 function exportCsv() {
-  const base = (tableView.item.name || "table").replace(/[\\/:*?"<>|\s]+/g, "_");
+  const base = fileName(tableView.item.name || "table");
   saveTextFile(`${base}.csv`, tableText(","), "text/csv");
 }

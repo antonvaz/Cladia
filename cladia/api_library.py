@@ -1,5 +1,6 @@
 """Library, folder, trash and action-history routes."""
-from .request_context import IdsRequest, ResultDestination, _action_stack, _clear_actions, _free, _item, _item_in, _record_action, _record_created, _result_folder, plain_json
+from .item_inputs import _item, _item_in, result_folder
+from .request_context import IdsRequest, ResultDestination, _action_stack, _clear_actions, _free, _record_action, _record_created, plain_json
 import base64
 import os
 import re
@@ -242,7 +243,7 @@ def group_items(req: GroupRequest):
             all_items = library.item_map()
             chosen = [_item_in(all_items, i) for i in req.ids]
             ids = [it["id"] for it in chosen]
-            folder = _result_folder(req, chosen)
+            folder = result_folder(req, chosen)
             if library.needs_item_list(chosen):
                 result, _ = library.group_items(chosen, req.name, folder)
                 if any(it["parent"] or it.get("group") for it in chosen):
@@ -393,12 +394,12 @@ def new_sequences(req: NewSequencesRequest):
         records.append((record, s.name))
     sources = [_item(s.source) for s in req.sequences if s.source]
     if any(not s.source for s in req.sequences):
-        _result_folder(req, [])  # validate before publishing any standalone records
+        result_folder(req, [])  # validate before publishing any standalone records
     if req.list_name and len(records) > 1:
-        _result_folder(req, sources)  # reject ambiguous destinations before publication
+        result_folder(req, sources)  # reject ambiguous destinations before publication
     with library._writing:
         if req.list_name and len(records) > 1:
-            destination = _result_folder(req, sources)
+            destination = result_folder(req, sources)
             ids = [library.add_list([r for r, _ in records], req.list_name)]
             library.move(ids, destination)
         else:

@@ -5,15 +5,12 @@ from pathlib import Path
 
 import pytest
 
-from cladia import config, library, gff
+from cladia import library, gff
 from cladia.genbank import sniff
 
 
 @pytest.fixture
-def lib(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+def lib(tmp_path, data_folder):
     return tmp_path
 
 
@@ -92,7 +89,7 @@ def test_blast_tabular_makes_a_results_item_per_query(lib):
     assert sniff(BLAST_TAB) == "blasttab"
     items, errors = _import(lib, "hits.tsv", BLAST_TAB)
     assert not errors and [it["kind"] for it in items] == ["blast", "blast"]
-    first = library.blast_data(items[0])
+    first = library.item_data(items[0])
     assert first["query"]["name"] == "q1" and first["imported"] and first["query_length"] is None
     assert [h["accession"] for h in first["hits"]] == ["NC_001", "MK_002"]  # best score first
     best = first["hits"][0]

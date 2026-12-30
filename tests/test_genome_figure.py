@@ -3,19 +3,8 @@ figures that were kept beside their source."""
 import json
 from pathlib import Path
 
-import pytest
-from fastapi.testclient import TestClient
 
-from cladia import config, library
-
-
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
-    from cladia.server import app
-    return TestClient(app)
+from cladia import library
 
 
 def test_genome_figure_settings_duplicate_trash_and_history(client):

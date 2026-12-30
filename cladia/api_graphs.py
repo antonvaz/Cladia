@@ -1,5 +1,6 @@
 """Graph viewing, editing and comparison routes."""
-from .request_context import ResultDestination, _free, _item, _record_created, _result_folder, _sequences
+from .item_inputs import _item, result_folder, _sequences
+from .request_context import ResultDestination, _free, _record_created
 from . import internal_jobs
 import re
 from Bio.Seq import Seq
@@ -19,6 +20,16 @@ def _graph(item_id):
     if item["kind"] != "graph":
         raise HTTPException(400, f"{item['label']} is not an assembly graph")
     return item, library.graph_data(item)
+
+
+def _compared(item, only_hits):
+    """What a graph is compared with: its hits and the reference's item (None: nothing, or the
+    reference is gone from the library), and the nodes with hits when only those are asked for."""
+    hits = library.graph_hits(item)
+    ref = library.item_map().get(hits["queries"][0]["item"]) if hits and hits["queries"] else None
+    if hits and hits["queries"] and (ref is None or ref["missing"]):
+        hits = ref = None
+    return hits, ref, {h["node"] for h in hits["hits"]} if hits and only_hits else None
 
 
 @router.get("/api/graph/{item_id}")
@@ -55,15 +66,8 @@ def graph_tracks(item_id: str, min_length: int = 0, min_depth: float = 0, only_h
     a genome comparison's shape, the reference compared with it (if any) first.
     min_length: groups of linked nodes shorter in all are hidden."""
     item, data = _graph(item_id)
-    hits = library.graph_hits(item)
-    reference = None
-    if hits and hits["queries"]:
-        try:
-            ref = _item(hits["queries"][0]["item"])
-            reference = {**record_to_editor(library.records(ref)[0]), "item": ref["id"], "name": ref["label"]}
-        except HTTPException:
-            hits = None  # the reference is gone from the library
-    only = {h["node"] for h in hits["hits"]} if hits and only_hits else None
+    hits, ref, only = _compared(item, only_hits)
+    reference = ref and {**record_to_editor(library.records(ref)[0]), "item": ref["id"], "name": ref["label"]}
     chosen = [graph.parse_walk(w) for w in walks.split(";") if w]  # the routes the user chose ("A+,B-;C+")
     found, left = graph.tracks(data, min_length, min_depth, only, chosen)
     return {**graph.track_view(data, found, hits, reference), "left": left, "nodes": len(data["nodes"]),
@@ -129,7 +133,7 @@ def graph_from_contigs(req: ContigGraphRequest):
     items = _sequences(req.ids)
     if len(items) < 1:
         raise HTTPException(400, "Select a list of contigs")
-    _result_folder(req, items)  # reject ambiguous destinations before building the graph
+    result_folder(req, items)  # reject ambiguous destinations before building the graph
     contigs, seen = [], set()
     for item in items:
         record = library.records(item)[0]
@@ -141,7 +145,7 @@ def graph_from_contigs(req: ContigGraphRequest):
         contigs.append((name, str(record.seq), float(found.group(1)) if found else None))
     text, stats = graph.contigs_to_gfa(contigs, max(10, req.min_overlap))
     with library._writing:
-        destination = _result_folder(req, items)
+        destination = result_folder(req, items)
         new = library.add_graph(text, req.name or "contig graph")
         library.move([new], destination)
         _record_created([new])
@@ -165,15 +169,8 @@ def graph_layout(item_id: str, min_length: int = 0, min_depth: float = 0, only_h
     Everything shown unless asked: min_length hides groups shorter in all, min_depth nodes.
     order: which group comes first (graph.GROUP_ORDERS)."""
     item, data = _graph(item_id)
-    hits = library.graph_hits(item)
-    reference = None
-    if hits and hits["queries"]:
-        try:
-            ref = _item(hits["queries"][0]["item"])
-            reference = {"item": ref["id"], "name": ref["label"], "length": hits["queries"][0]["length"]}
-        except HTTPException:
-            hits = None  # the reference is gone from the library
-    only = {h["node"] for h in hits["hits"]} if hits and only_hits else None
+    hits, ref, only = _compared(item, only_hits)
+    reference = ref and {"item": ref["id"], "name": ref["label"], "length": hits["queries"][0]["length"]}
     return {**graph.layout(data, min_length, min_depth, only, hits, to_scale, order), "reference": reference,
             "nodes": len(data["nodes"]), "min_length": min_length}
 

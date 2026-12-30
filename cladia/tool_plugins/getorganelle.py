@@ -57,9 +57,8 @@ def install(job, workdir, choices):
         raise RuntimeError(f"Could not create the GetOrganelle database store: {detail}")
     for index, organelle in enumerate(choices):
         api.step(job, job["progress"]["at"], index / max(1, len(choices)), f"Database: {organelle}")
-        api.run_container(job, api.tools_image(),
-                          api.conda_command(ENGINE, ["get_organelle_config.py", "--add", organelle, "--config-dir", DB_PATH]),
-                          workdir, mounts={f"volume:{_volume()}": DB_PATH})
+        api.conda_run(job, ENGINE, ["get_organelle_config.py", "--add", organelle, "--config-dir", DB_PATH], workdir,
+                      mounts={f"volume:{_volume()}": DB_PATH})
     api.step(job, job["progress"]["at"], 1, "Databases ready")
 
 
@@ -84,7 +83,7 @@ def run(job, workdir, operation, items, output, add_to=None, groups=None,
     result = workdir / "assembly"
     api.watch_log(job, result / "get_org.log.txt", _watch_getorganelle)
     job["log"] += "GetOrganelle started; its live log appears below as reads are processed.\n"
-    api.run_container(job, api.tools_image(), api.conda_command(ENGINE, args), workdir, mounts=mounts)
+    api.conda_run(job, ENGINE, args, workdir, mounts=mounts)
     paths = sorted(result.glob("*path_sequence.fasta"))
     if not paths:
         raise RuntimeError("GetOrganelle produced no path sequences; see its log for assembly details")

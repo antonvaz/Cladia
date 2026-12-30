@@ -1,19 +1,18 @@
-import cladia.execution as owner_execution
-import cladia.tool_plugins.minimap2 as owner_minimap2
 """Mapping reads: pairing the files, reading samtools' output, the consensus and
 its features, and the job with the container replaced by a stand-in.
 
 Run with:  python -m pytest tests
 """
 
-import shutil
 from pathlib import Path
 
 import pytest
 from Bio import SeqIO
 from fastapi.testclient import TestClient
 
-from cladia import config, jobs, library, mapping
+from cladia import jobs, library, mapping
+import cladia.execution as owner_execution
+import cladia.tool_plugins.minimap2 as owner_minimap2
 
 DATA = Path(__file__).parent / "data"
 
@@ -93,10 +92,7 @@ def test_features_follow_the_consensus():
 # ── The job ──────────────────────────────────────────────────────────────
 
 @pytest.fixture
-def setup(tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "DATA_DIR", tmp_path / "Cladia")
-    monkeypatch.setattr(config, "APP_DIR", tmp_path / "Cladia" / ".cladia")
-    library.ensure_folders()
+def setup(tmp_path, monkeypatch, data_folder):
     monkeypatch.setattr(owner_execution, "ensure_tools_image", lambda job: None)
     reads = tmp_path / "reads"
     reads.mkdir()
@@ -150,7 +146,7 @@ def test_map_job_makes_a_mapping_item(setup, tmp_path, monkeypatch):
 
     item = library.get_item(job["outputs"][0]["id"])
     assert item["kind"] == "mapping" and item["label"] == "Mt reads" and item["bam"] == "Mt_reads.bam"
-    data = library.mapping_data(item)
+    data = library.item_data(item)
     s = data["summary"]
     assert s["mapped_percent"] == 25.0 and s["insert_size"] == 310.5
     assert data["depth"][0] == 20  # folded: the extension's 20 added to the start's 0
@@ -288,7 +284,7 @@ def test_map_job_extends_a_linear_reference(setup, tmp_path, monkeypatch):
     owner_minimap2.run_mapping(job, tmp_path / "w2", piece, groups, "extended", extend_rounds=5)
     assert rounds == [["whole"]] * 3  # short: mapped whole; the third round found nothing: stopped
     assert volumes == [["create", "cladia-m2"], ["remove", "cladia-m2"]]  # the reads' volume, gone at the end
-    data = library.mapping_data(library.get_item(job["outputs"][0]["id"]))
+    data = library.item_data(library.get_item(job["outputs"][0]["id"]))
     assert data["extension"] == {"left": 0, "right": 15, "rounds": 2}
     assert data["reference"]["sequence"] == seq + "ACGTACGTAC" + "GGGTT" and len(data["depth"]) == 3015
     ext = [f for f in data["reference"]["features"] if f["name"] == "extension (end)"]
