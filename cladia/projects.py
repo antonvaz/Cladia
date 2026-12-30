@@ -109,8 +109,11 @@ def _capture(include_history=False, include_trash=False, include_reads=False):
                 continue
             meta = json.loads((folder / "item.json").read_text(encoding="utf-8"))
             _id(meta["id"])
+            meta["entry"], = _exported([meta["entry"]], include_reads)
             _entry(meta["entry"])
             manifest["trash"].append(meta)
+            if not include_reads and meta["entry"].get("reads_removed"):
+                meta["size"] = sum((folder / n).stat().st_size for n in library._files_of(meta["entry"]))
             for name in library._files_of(meta["entry"]):
                 collect(folder / name, f"trash/{meta['id']}/{name}")
             if include_history:
@@ -173,7 +176,8 @@ def export_zip(target, include_history=False, include_trash=False, check=None, p
                 if progress:
                     progress(1, f"Compressing {name}", n / max(1, len(files)))
                 path = snapshot / name
-                if not name.startswith("library/") and path.suffix == ".gz":
+                if path.suffix == ".gz" and (name.startswith("history/") or
+                                             (name.startswith("trash/") and len(name.split("/")) > 3)):
                     _verify_blob(path, path.stem, check)
                 manifest["files"][name] = {"size": path.stat().st_size, "sha256": _hash(path)}
                 with path.open("rb") as src, archive.open(name, "w", force_zip64=True) as dst:
@@ -382,9 +386,7 @@ def import_zip(source, name="Imported project", check=None, progress=None):
                 entry.pop("group_order", None)
             entry["folder"] = folder + ("/" + original["folder"] if original.get("folder") else "")
             if rename_files:
-                for key in library.FILE_FIELDS:
-                    if entry.get(key):
-                        entry[key] = filemap[entry[key]]
+                library._remap_files(entry, filemap)
             # A colleague's original path must never become a write-back destination.
             if "original" in entry:
                 entry["imported_original"] = entry.pop("original")

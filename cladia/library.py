@@ -26,12 +26,14 @@ import hashlib
 import json
 import re
 import shutil
+import tempfile
 import threading
 import time
 import uuid
 from collections import Counter
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from io import BytesIO, StringIO
+from itertools import count, takewhile
 from pathlib import Path
 
 from Bio import AlignIO, Phylo, SeqIO
@@ -46,7 +48,7 @@ from .genbank import (circularized, cds_protein, decode, end_overlap, editor_to_
                       write_record)
 
 TREE_EXT = {".nwk", ".newick", ".tre", ".tree", ".treefile"}
-_scan_cache = {}  # path -> ((mtime, size), (record index, record meta)); avoids re-reading unchanged files
+_scan_cache = {}  # path -> ((mtime, size, file id), (record index, record meta)); avoids re-reading unchanged files
 
 
 # ── Storage ──────────────────────────────────────────────────────────────
@@ -79,12 +81,12 @@ def ensure_folders():
     config.APP_DIR.mkdir(exist_ok=True)
 
 
-_items_text = (None, "")  # items.json as last read or written: ((path, mtime, size), text)
+_items_text = (None, "")  # items.json as last read or written: ((path, mtime, size, file id), text)
 
 
 def _items_signature(path):
     stat = path.stat()
-    return str(path), stat.st_mtime_ns, stat.st_size
+    return str(path), stat.st_mtime_ns, stat.st_size, stat.st_ino  # st_ino: two saves can share a clock tick
 
 
 def _load_all():
@@ -323,7 +325,7 @@ def record_meta(path):
 def _scan(path):
     path = Path(path)
     stat = path.stat()
-    key = (stat.st_mtime, stat.st_size)
+    key = (stat.st_mtime, stat.st_size, stat.st_ino)  # st_ino: a rolled-back save can share time and size
     cached = _scan_cache.get(path)
     if cached and cached[0] == key:
         return cached[1]
@@ -442,8 +444,11 @@ def _splice(path, replacements):
         last = end
     pieces.append(data[last:])
     staging = path.with_name(path.name + ".saving")
-    staging.write_bytes(b"".join(pieces))
-    replace_file(staging, path)
+    try:
+        staging.write_bytes(b"".join(pieces))
+        replace_file(staging, path)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 def items():
@@ -1889,16 +1894,63 @@ def _record_history(item):
     return owner if big or history.directory(owner).joinpath("index.json").exists() else None
 
 
+def _follow_record_name(updated, owner, old_name):
+    """Last step inside history.protect, including when restoring an older name.
+    Versions left under the new name (of a sequence deleted since, say) are set
+    aside, and come back when the name is given up again (undoing the rename)."""
+    list_id, name = updated["parent"], updated["name"]
+    new_owner = history.record_owner(list_id, name)
+    if owner == new_owner:
+        return owner
+    names = _record_names(updated["path"])
+    if names.count(name) > 1:
+        raise ValueError("That name already belongs to another sequence in this list")
+    source, target = history.directory(owner), history.directory(new_owner)
+    aside = None
+    if target.exists():
+        aside = next(d for d in _set_aside(list_id, name) if not d.exists())
+        when_free(lambda: target.rename(aside))
+    try:
+        when_free(lambda: source.rename(target))
+    except OSError:
+        if aside:
+            when_free(lambda: aside.rename(target))
+        raise
+    if old_name not in names:
+        waiting = list(takewhile(Path.exists, _set_aside(list_id, old_name)))
+        if waiting:
+            try:
+                when_free(lambda: waiting[-1].rename(source))
+            except OSError:
+                pass  # the rename itself is done; those versions stay set aside
+    return new_owner
+
+
+def _set_aside(list_id, name):
+    """The folders for versions set aside from a name, first to last (names have no NUL)."""
+    return (history.directory(history.record_owner(list_id, f"{name}\0{n}")) for n in count())
+
+
 @writes
 def save_record(item, record):
     """Writes an edited sequence back into its item (a list keeps its other records)."""
     path = Path(item["path"])
     record_owner = _record_history(item)
     if record_owner:  # a big list: this record's versions only
-        history.checkpoint_bytes(record_owner, _record_bytes(item))
+        before = _record_bytes(item)
+        # Older releases left the timeline under the previous name. Reconnect
+        # only if its current snapshot is exactly this still-unedited record.
+        if record.name != item["name"] and not history.directory(record_owner).exists():
+            previous = history.record_owner(item["parent"], record.name)
+            if (record.name not in _record_names(path)
+                    and history.current_hash(previous) == hashlib.sha256(before).hexdigest()):
+                record_owner = previous
+        history.checkpoint_bytes(record_owner, before)
         with history.protect(path, [record_owner]):
             _splice(path, {item["record"]: record})
-            history.checkpoint_bytes(record_owner, _record_bytes(get_item(item["id"])))
+            updated = get_item(item["id"])
+            history.checkpoint_bytes(record_owner, _record_bytes(updated))
+            _follow_record_name(updated, record_owner, item["name"])
         return
     owner = item.get("parent") or item["id"]
     history.checkpoint(owner, path)
@@ -1930,8 +1982,10 @@ def restore_version(item, index, whole=False):
             raise ValueError("No such saved version")
         if hashlib.sha256(_record_bytes(item)).hexdigest() != history.current_hash(record_owner):
             raise ValueError("The sequence changed outside its history; reload before restoring")
-        _splice(Path(item["path"]), {item["record"]: history.data(record_owner, index)})
-        history.move_to(record_owner, index)
+        with history.protect(item["path"], [record_owner]):
+            _splice(Path(item["path"]), {item["record"]: history.data(record_owner, index)})
+            history.move_to(record_owner, index)
+            record_owner = _follow_record_name(get_item(item["id"]), record_owner, item["name"])
         return history.versions(record_owner)
     owner = item.get("parent") or item["id"]
     return history.restore(owner, item["path"], index)
@@ -2279,10 +2333,26 @@ def save_alignment(item, rows):
 FILE_FIELDS = ("file", "bam", "xmfa", "figure", "variants", "trace", "reads", "hits", "tracks")
 
 
+def _file_fields(entry):
+    """All stored filenames. A BAM index is derived from its BAM, never stored."""
+    for key in FILE_FIELDS:
+        if entry.get(key):
+            yield key, [entry[key]]
+    if entry.get("read_files"):
+        yield "read_files", entry["read_files"]
+
+
 def _files_of(entry):
-    """An entry's files in the library folder: its own and the ones beside it."""
-    return ([entry[k] for k in FILE_FIELDS if entry.get(k)] + ([f"{entry['bam']}.bai"] if entry.get("bam") else [])
-            + list(entry.get("read_files") or []))  # a reads item's FASTQ files
+    names = [name for _, files in _file_fields(entry) for name in files]
+    if entry.get("bam"):
+        names.append(entry["bam"] + ".bai")
+    return names
+
+
+def _remap_files(entry, filemap):
+    for key, files in _file_fields(entry):
+        names = [filemap[name] for name in files]
+        entry[key] = names if key == "read_files" else names[0]
 
 
 def check_file_content(entry, folder):
@@ -2357,6 +2427,63 @@ def remove(item_ids, trash=False):
     """Deletes items: their files in the library, or records from a list.
     trash: kept in the trash instead (the Delete command; the moves that remove
     what they copied elsewhere, as Group, don't)."""
+    with _Deletion() as transaction:
+        _remove_items(item_ids, trash, transaction)
+
+
+class _Deletion:
+    """Keep moves and list backups reversible until items.json commits."""
+    def __init__(self):
+        self.undo = []
+        self.created = []
+        self.discarded = []
+
+    def __enter__(self):
+        return self
+
+    def move(self, source, target):
+        # shutil.move can fall back to copy + unlink on a sharing violation.
+        when_free(lambda: source.rename(target))
+        self.undo.append((source, target))
+
+    def discard(self, source):
+        # Group and split remove their source copies without adding to Trash.
+        if source.exists():
+            target = config.APP_DIR / ("delete-" + uuid.uuid4().hex)
+            self.move(source, target)
+            self.discarded.append(target)
+
+    @contextmanager
+    def backup(self, path):
+        with tempfile.NamedTemporaryFile(dir=config.APP_DIR, prefix="delete-", delete=False) as tmp:
+            copy = Path(tmp.name)
+        try:
+            shutil.copyfile(path, copy)
+            yield
+        except Exception:
+            copy.unlink(missing_ok=True)
+            raise
+        self.undo.append((path, copy))
+        self.discarded.append(copy)
+
+    def __exit__(self, exc_type, exc, traceback):
+        if exc_type is None:
+            for path in self.discarded:
+                when_free(lambda: path.unlink(missing_ok=True))
+            return
+        errors = []
+        for source, target in reversed(self.undo):
+            try:
+                replace_file(target, source)
+            except OSError as err:
+                errors.append(f"{target}: {err}")
+        if errors:
+            raise OSError(f"Delete failed ({exc}); recovery files retained: {'; '.join(errors)}") from exc
+        for folder in self.created:
+            when_free(lambda: shutil.rmtree(folder))
+
+
+def _remove_items(item_ids, trash, transaction):
     targets = [it for it in items() if it["id"] in item_ids]
     whole = {it["id"] for it in targets if not it["parent"]}
     entries = load()
@@ -2371,17 +2498,18 @@ def remove(item_ids, trash=False):
         path = library_dir() / entry["file"]
         if len({m["record"] for m in members}) < len(record_index(path)):
             if trash:
-                _trash_members(entry, members)
-            _splice(path, {m["record"]: None for m in members})
+                _trash_members(entry, members, transaction.created)
+            with transaction.backup(path):
+                _splice(path, {m["record"]: None for m in members})
         else:
             whole.add(list_id)
 
     for entry in [e for e in entries if e["id"] in whole]:
         if trash:
-            _trash_entry(entry)
+            _trash_entry(entry, transaction)
         else:
             for name in _files_of(entry):
-                when_free(lambda: (library_dir() / name).unlink(missing_ok=True))
+                transaction.discard(library_dir() / name)
         entries.remove(entry)
     _save(entries)
 
@@ -2397,38 +2525,39 @@ def trash_dir():
     return config.APP_DIR / "trash"
 
 
-def _trash_folder(meta):
+def _trash_folder(meta, created):
     folder = trash_dir() / meta["id"]
     folder.mkdir(parents=True)
+    created.append(folder)
     return folder
 
 
-def _trash_entry(entry):
+def _trash_entry(entry, transaction):
     meta = {"id": uuid.uuid4().hex[:12], "deleted": time.time(), "label": entry["name"], "kind": entry["kind"],
             "entry": entry}
-    folder = _trash_folder(meta)
+    folder = _trash_folder(meta, transaction.created)
     size = 0
     for name in _files_of(entry):
         source = library_dir() / name
         if source.exists():
             size += source.stat().st_size
-            when_free(lambda: shutil.move(str(source), str(folder / name)))
+            transaction.move(source, folder / name)
     for key, name in ((entry["id"], "history"), (f"{entry['id']}_figure", "figure-history"),
                       (f"{entry['id']}_variants", "variants-history")):
         saved_history = history.directory(key)
         if saved_history.is_dir():
             size += sum(p.stat().st_size for p in saved_history.rglob("*") if p.is_file())
-            shutil.move(str(saved_history), str(folder / name))
+            transaction.move(saved_history, folder / name)
     (folder / "item.json").write_text(json.dumps({**meta, "size": size}), encoding="utf-8")
 
 
-def _trash_members(list_entry, members):
+def _trash_members(list_entry, members, created):
     """Sequences deleted from a list: their records' bytes, as one item."""
     one = len(members) == 1
     name = members[0]["name"] if one else f"{list_entry['name']} (deleted sequences)"
     meta = {"id": uuid.uuid4().hex[:12], "deleted": time.time(), "label": name, "kind": "sequence" if one else "list",
             "from_list": list_entry["name"], "from_id": list_entry["id"]}
-    folder = _trash_folder(meta)
+    folder = _trash_folder(meta, created)
     file = f"{safe_name(name)}.gb"
     (folder / file).write_bytes(b"".join(_record_bytes(m) for m in members))
     entry = {"id": meta["id"], "file": file, "kind": meta["kind"], "name": name,
@@ -2450,25 +2579,30 @@ def trash_items():
     return sorted(found, key=lambda m: -(m["deleted"] or 0))
 
 
-def _free_name(name):
+def _free_name(name, bam=False, taken=()):
     """name, or with _2, _3... before its first dot (x.compare.json -> x_2.compare.json)
-    if the library has one by that name."""
+    if the library has one by that name, or it is in taken."""
     stem, dot, rest = name.partition(".")
     candidate, n = name, 2
-    while (library_dir() / candidate).exists():
+    while candidate in taken or (library_dir() / candidate).exists() or (bam and (library_dir() / (candidate + ".bai")).exists()):
         candidate, n = f"{stem}_{n}{dot}{rest}", n + 1
     return candidate
 
 
 @writes
 def restore(trash_ids):
-    """Trash items back in the library, in the folder they were in; returns their ids."""
+    """Trash items back in the library, in the folder they were in; returns their ids.
+    A file already missing when its item was deleted stays missing, under a name no
+    other item uses: the item must not take over another one's file."""
+    if len(set(trash_ids)) != len(trash_ids):
+        raise ValueError("A Trash item can only be restored once")
     entries, restored = load(), []
     used = {e["id"] for e in entries}
     moved, completed = [], []
+    registered, missing = {name for e in entries for name in _files_of(e)}, set()
 
     def move(source, target):
-        shutil.move(str(source), str(target))
+        when_free(lambda: source.rename(target))
         moved.append((source, target))
 
     try:
@@ -2481,14 +2615,21 @@ def restore(trash_ids):
                 ((folder / "figure-history").is_dir() and history.directory(f"{entry['id']}_figure").exists()) or
                 ((folder / "variants-history").is_dir() and history.directory(f"{entry['id']}_variants").exists())):
                 entry["id"] = uuid.uuid4().hex[:12]
-            for key in FILE_FIELDS:
-                if not entry.get(key) or not (folder / entry[key]).exists():
+            filemap = {}
+            for name in _files_of(entry):
+                if name in filemap:
                     continue
-                new = _free_name(entry[key])
-                move(folder / entry[key], library_dir() / new)
-                if key == "bam" and (folder / f"{entry[key]}.bai").exists():
-                    move(folder / f"{entry[key]}.bai", library_dir() / f"{new}.bai")
-                entry[key] = new
+                bam = name == entry.get("bam")
+                here = (folder / name).exists()
+                new = _free_name(name, bam, missing if here else missing | registered)
+                for suffix in ("", ".bai") if bam else ("",):  # the index is named after its BAM
+                    if (folder / (name + suffix)).exists():
+                        move(folder / (name + suffix), library_dir() / (new + suffix))
+                    else:
+                        missing.add(new + suffix)
+                    filemap[name + suffix] = new + suffix
+            _remap_files(entry, filemap)
+            registered.update(_files_of(entry))
             if (folder / "history").is_dir():
                 target_history = history.directory(entry["id"])
                 target_history.parent.mkdir(parents=True, exist_ok=True)
@@ -2510,7 +2651,7 @@ def restore(trash_ids):
         errors = []
         for source, target in reversed(moved):
             try:
-                shutil.move(str(target), str(source))
+                when_free(lambda: target.rename(source))
             except OSError as rollback_error:
                 errors.append(str(rollback_error))
         if errors:
