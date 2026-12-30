@@ -21,7 +21,7 @@ figures in one application. Cladia runs on Windows 10 and 11, and on Linux
 ## Installing
 
 Download **Cladia-setup-&lt;date&gt;.exe** from the
-[latest release](https://github.com/antonvazquezarias/Cladia/releases/latest) and run it.
+[latest release](https://github.com/antonvaz/Cladia/releases/latest) and run it.
 It installs for your user only, without administrator rights, and adds Cladia to
 the Start menu. Choose **Custom** to add optional tools at the same time.
 Uninstalling keeps your library.

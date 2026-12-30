@@ -8,7 +8,7 @@ The application and its library live on Windows.
 ## Installer
 
 Download `Cladia-setup-<date>.exe` from the
-[latest release](https://github.com/antonvazquezarias/Cladia/releases/latest) and run it.
+[latest release](https://github.com/antonvaz/Cladia/releases/latest) and run it.
 Setup also prepares Cladia's own Linux with the basic tools (a few minutes, once), so they
 are ready the first time you use them. Choose **Default** for that, or **Custom** to also select
 MFannot (otherwise downloaded on first use), optional tools and GetOrganelle databases. Each optional tool shows its approximate

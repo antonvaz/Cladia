@@ -10,7 +10,7 @@ from source but haven't been tested.
 ## Installer
 
 Download `Cladia-linux-setup-<date>.sh` from the
-[latest release](https://github.com/antonvazquezarias/Cladia/releases/latest), then
+[latest release](https://github.com/antonvaz/Cladia/releases/latest), then
 in a terminal:
 
 ```sh
